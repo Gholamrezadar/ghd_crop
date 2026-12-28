@@ -1,0 +1,16 @@
+[package]
+name = "ghd_crop"
+version = "0.1.0"
+edition = "2021"
+description = "A small, fast screenshot cropping utility"
+
+[dependencies]
+anyhow = "1"
+arboard = "3"
+clap = { version = "4", features = ["derive"] }
+eframe = "0.31"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico"] }
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
