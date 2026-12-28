@@ -1,3 +1,5 @@
+//! Small command-line adapter over the shared image-processing core.
+
 use crate::core::{
     export_image, load_settings, process_image, save_settings, CropRect, OutputFormat,
     ResolutionMode,
@@ -38,6 +40,7 @@ pub struct Args {
     crop: Option<CropRect>,
 }
 
+/// Parses positive `WIDTHxHEIGHT` dimensions supplied to the CLI.
 fn parse_dimensions(value: &str) -> Result<(u32, u32), String> {
     let (width, height) = value.split_once('x').ok_or("expected WIDTHxHEIGHT")?;
     let width = width.parse::<u32>().map_err(|_| "invalid width")?;
@@ -48,6 +51,7 @@ fn parse_dimensions(value: &str) -> Result<(u32, u32), String> {
     Ok((width, height))
 }
 
+/// Parses a non-empty comma-separated crop rectangle.
 fn parse_crop(value: &str) -> Result<CropRect, String> {
     let values = value
         .split(',')
@@ -65,6 +69,7 @@ fn parse_crop(value: &str) -> Result<CropRect, String> {
     })
 }
 
+/// Returns CLI arguments only when command-line mode was explicitly requested.
 pub fn parse() -> Result<Option<Args>> {
     if std::env::args_os().len() == 1 {
         return Ok(None);
@@ -72,6 +77,7 @@ pub fn parse() -> Result<Option<Args>> {
     Ok(Some(Args::parse()))
 }
 
+/// Runs image processing through the shared core and remembers the chosen settings.
 pub fn run(args: Args) -> Result<()> {
     let mut settings = load_settings();
     if let Some(format) = args.format.as_deref() {
