@@ -1,7 +1,7 @@
 mod image_ops;
 mod settings;
 
-pub use image_ops::{export_image, output_dimensions, process_image};
+pub use image_ops::{compose_image, export_image, output_dimensions, process_image};
 pub use settings::{CropRect, OutputFormat, ResolutionMode, Settings};
 
 use anyhow::{Context, Result};

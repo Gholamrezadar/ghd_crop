@@ -4,8 +4,8 @@ mod style;
 mod toolbar;
 
 use crate::core::{
-    export_image, load_settings, output_dimensions, process_image, save_settings, CropRect,
-    OutputFormat, ResolutionMode, Settings,
+    compose_image, export_image, load_settings, output_dimensions, process_image, save_settings,
+    CropRect, OutputFormat, ResolutionMode, Settings,
 };
 use canvas::CropHandle;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -20,11 +20,25 @@ const EDGE: Color32 = Color32::from_rgb(54, 59, 69);
 const TEXT: Color32 = Color32::from_rgb(231, 234, 240);
 const MUTED: Color32 = Color32::from_rgb(143, 151, 165);
 const ACCENT: Color32 = Color32::from_rgb(110, 167, 255);
+
+/// The settings that change the preview's pixels: crop, padding, and background color.
+/// Resolution and format edits only change how the cached preview is displayed, so they
+/// never force an expensive re-composite — the preview texture is simply stretched.
+type PreviewKey = (Option<CropRect>, i32, [u8; 4]);
+
+/// Returns the structural part of `settings` that the cached preview buffer must reflect.
+fn preview_key(settings: &Settings) -> PreviewKey {
+    (settings.crop, settings.padding, settings.background)
+}
+
 pub struct GhdCropApp {
     source: Option<RgbaImage>,
     texture: Option<egui::TextureHandle>,
     preview: Option<RgbaImage>,
     preview_texture: Option<egui::TextureHandle>,
+    /// The structural key the current `preview` buffer was composed from.
+    preview_key: Option<PreviewKey>,
+    /// The settings last evaluated, so invalid output sizes are reported once per change.
     preview_settings: Option<Settings>,
     settings: Settings,
     zoom: f32,
@@ -53,6 +67,7 @@ impl GhdCropApp {
             texture: None,
             preview: None,
             preview_texture: None,
+            preview_key: None,
             preview_settings: None,
             settings: load_settings(),
             zoom: 1.0,
@@ -111,6 +126,7 @@ impl GhdCropApp {
             Some(ctx.load_texture("source-image", color_image, egui::TextureOptions::LINEAR));
         self.preview = None;
         self.preview_texture = None;
+        self.preview_key = None;
         self.preview_settings = None;
         if let Some(crop) = self.settings.crop {
             self.settings.crop = Some(crop.clamped(image.width(), image.height()));
@@ -141,42 +157,65 @@ impl GhdCropApp {
         } else {
             self.preview = None;
             self.preview_texture = None;
+            self.preview_key = None;
             self.preview_settings = None;
         }
     }
 
-    /// Caches a fresh composed preview only when export settings change.
+    /// Caches a composed preview at natural resolution, re-compositing only when crop, padding,
+    /// or background change. Resolution edits stretch the cached texture instead of re-sampling.
     fn refresh_preview(&mut self, ctx: &egui::Context) {
         let Some(source) = self.source.as_ref() else {
             self.preview = None;
             self.preview_texture = None;
+            self.preview_key = None;
             self.preview_settings = None;
             return;
         };
-        if self.crop_mode || self.preview_settings.as_ref() == Some(&self.settings) {
+        if self.crop_mode {
             return;
         }
-        match process_image(source, &self.settings) {
-            Ok(preview) => {
-                let color_image = egui::ColorImage::from_rgba_unmultiplied(
-                    [preview.width() as usize, preview.height() as usize],
-                    preview.as_raw(),
-                );
-                self.preview_texture = Some(ctx.load_texture(
-                    "composed-preview",
-                    color_image,
-                    egui::TextureOptions::LINEAR,
-                ));
-                self.preview = Some(preview);
-                self.preview_settings = Some(self.settings.clone());
-            }
-            Err(error) => {
+        let key = preview_key(&self.settings);
+        let structure_changed = self.preview_key.as_ref() != Some(&key);
+        let settings_changed = self.preview_settings.as_ref() != Some(&self.settings);
+        if !structure_changed && !settings_changed {
+            return;
+        }
+        // Validate the output size with pure arithmetic before doing any pixel work, so an
+        // invalid resolution surfaces an error without destroying the cached preview buffer.
+        if let Err(error) = output_dimensions(source, &self.settings) {
+            self.preview_settings = Some(self.settings.clone());
+            if structure_changed {
+                self.preview_key = Some(key);
                 self.preview = None;
                 self.preview_texture = None;
-                self.preview_settings = Some(self.settings.clone());
-                self.error = Some(error.to_string());
             }
+            self.error = Some(error.to_string());
+            return;
         }
+        if structure_changed {
+            match compose_image(source, &self.settings) {
+                Ok(preview) => {
+                    let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                        [preview.width() as usize, preview.height() as usize],
+                        preview.as_raw(),
+                    );
+                    self.preview_texture = Some(ctx.load_texture(
+                        "composed-preview",
+                        color_image,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                    self.preview = Some(preview);
+                }
+                Err(error) => {
+                    self.preview = None;
+                    self.preview_texture = None;
+                    self.error = Some(error.to_string());
+                }
+            }
+            self.preview_key = Some(key);
+        }
+        self.preview_settings = Some(self.settings.clone());
     }
 
     /// Opens the native save dialog and exports a fresh composition from the untouched source.
@@ -249,6 +288,7 @@ impl GhdCropApp {
             self.texture = None;
             self.preview = None;
             self.preview_texture = None;
+            self.preview_key = None;
             self.preview_settings = None;
             self.crop_mode = false;
             self.settings.crop = None;

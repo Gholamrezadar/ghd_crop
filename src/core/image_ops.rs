@@ -3,8 +3,10 @@ use anyhow::{bail, Context, Result};
 use image::{codecs::jpeg::JpegEncoder, ImageEncoder, Rgba, RgbaImage};
 use std::{fs::File, io::BufWriter, path::Path};
 
-/// Applies crop, signed padding, and output sizing to a new buffer. The source is never modified.
-pub fn process_image(source: &RgbaImage, settings: &Settings) -> Result<RgbaImage> {
+/// Applies crop and signed padding to a new buffer without resampling. The source is never modified.
+/// This is the preview path: output sizing is applied separately so the live preview can stretch
+/// the cached buffer instead of re-resampling pixels on every resolution edit.
+pub fn compose_image(source: &RgbaImage, settings: &Settings) -> Result<RgbaImage> {
     if source.width() == 0 || source.height() == 0 {
         bail!("The source image is empty");
     }
@@ -43,22 +45,34 @@ pub fn process_image(source: &RgbaImage, settings: &Settings) -> Result<RgbaImag
         image = padded;
     }
 
-    let (width, height) = match settings.resolution {
-        ResolutionMode::Original => (image.width(), image.height()),
-        ResolutionMode::Scale { factor } => (
-            ((image.width() as f32 * factor).round() as u32).max(1),
-            ((image.height() as f32 * factor).round() as u32).max(1),
-        ),
-        ResolutionMode::Preset { width, height } | ResolutionMode::Manual { width, height } => {
-            (width, height)
-        }
-    };
+    Ok(image)
+}
+
+/// Applies crop, signed padding, and output sizing to a new buffer. The source is never modified.
+pub fn process_image(source: &RgbaImage, settings: &Settings) -> Result<RgbaImage> {
+    let mut image = compose_image(source, settings)?;
+    let (width, height) = target_dimensions(image.dimensions(), settings);
     validate_dimensions(width, height)?;
     if (width, height) != image.dimensions() {
         image =
             image::imageops::resize(&image, width, height, image::imageops::FilterType::Lanczos3);
     }
     Ok(image)
+}
+
+/// Maps a composed buffer's size through the settings' resolution mode.
+fn target_dimensions(size: (u32, u32), settings: &Settings) -> (u32, u32) {
+    let (width, height) = size;
+    match settings.resolution {
+        ResolutionMode::Original => (width, height),
+        ResolutionMode::Scale { factor } => (
+            ((width as f32 * factor).round() as u32).max(1),
+            ((height as f32 * factor).round() as u32).max(1),
+        ),
+        ResolutionMode::Preset { width, height } | ResolutionMode::Manual { width, height } => {
+            (width, height)
+        }
+    }
 }
 
 /// Computes final dimensions without allocating or resampling pixels, for live status display.
@@ -85,16 +99,7 @@ pub fn output_dimensions(source: &RgbaImage, settings: &Settings) -> Result<(u32
             .checked_add(pad.saturating_mul(2))
             .context("Padded image is too large")?;
     }
-    let dimensions = match settings.resolution {
-        ResolutionMode::Original => (width, height),
-        ResolutionMode::Scale { factor } => (
-            ((width as f32 * factor).round() as u32).max(1),
-            ((height as f32 * factor).round() as u32).max(1),
-        ),
-        ResolutionMode::Preset { width, height } | ResolutionMode::Manual { width, height } => {
-            (width, height)
-        }
-    };
+    let dimensions = target_dimensions((width, height), settings);
     validate_dimensions(dimensions.0, dimensions.1)?;
     Ok(dimensions)
 }
@@ -215,6 +220,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.dimensions(), (6, 4));
+    }
+
+    #[test]
+    fn compose_image_keeps_natural_size_while_process_image_scales() {
+        let source = RgbaImage::from_pixel(8, 6, Rgba([10, 20, 30, 255]));
+        let settings = Settings {
+            resolution: ResolutionMode::Scale { factor: 2.0 },
+            ..Settings::default()
+        };
+        // The preview buffer keeps its natural size so the UI can stretch it instead.
+        assert_eq!(
+            compose_image(&source, &settings).unwrap().dimensions(),
+            (8, 6)
+        );
+        // The export path still applies the requested scale.
+        assert_eq!(
+            process_image(&source, &settings).unwrap().dimensions(),
+            (16, 12)
+        );
     }
 
     #[test]

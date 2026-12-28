@@ -75,6 +75,7 @@ impl GhdCropApp {
                         self.texture = None;
                         self.preview = None;
                         self.preview_texture = None;
+                        self.preview_key = None;
                         self.preview_settings = None;
                         self.crop_mode = false;
                         self.error = None;

@@ -27,13 +27,19 @@ impl GhdCropApp {
 
                 if let (Some(source), Some(source_texture)) = (&self.source, &self.texture) {
                     let (source_width, source_height) = (source.width(), source.height());
+                    // Output size is pure arithmetic, so it is cheap to recompute every frame;
+                    // the cached preview texture is stretched to fit instead of being re-sampled.
+                    // Invalid sizes are reported by `refresh_preview`, so only the size is needed.
+                    let output = output_dimensions(source, &self.settings).ok();
                     let composed = if self.crop_mode {
                         None
                     } else {
-                        self.preview
-                            .as_ref()
-                            .zip(self.preview_texture.as_ref())
-                            .map(|(image, texture)| (image.width(), image.height(), texture.id()))
+                        match (output, self.preview_texture.as_ref()) {
+                            (Some((width, height)), Some(texture)) if self.preview.is_some() => {
+                                Some((width, height, texture.id()))
+                            }
+                            _ => None,
+                        }
                     };
                     let (display_width, display_height, texture_id) =
                         if let Some((width, height, texture_id)) = composed {
@@ -127,18 +133,28 @@ impl GhdCropApp {
                             self.hover_pixel = None;
                             self.hover_color = None;
                         }
-                    } else if let (Some(preview), Some(pointer)) =
-                        (&self.preview, response.hover_pos())
+                    } else if let (Some(preview), Some(pointer), Some((out_width, out_height))) =
+                        (&self.preview, response.hover_pos(), output)
                     {
+                        // The pointer maps to output space; the natural-resolution preview is
+                        // sampled proportionally, so stretched previews still report real pixels.
                         let local = (pointer - image_rect.min) / scale;
                         if local.x >= 0.0
                             && local.y >= 0.0
-                            && local.x < preview.width() as f32
-                            && local.y < preview.height() as f32
+                            && local.x < out_width as f32
+                            && local.y < out_height as f32
                         {
                             let x = local.x.floor() as u32;
                             let y = local.y.floor() as u32;
-                            let pixel = preview.get_pixel(x, y).0;
+                            let sample_x = (local.x * preview.width() as f32 / out_width as f32)
+                                .floor()
+                                .clamp(0.0, preview.width() as f32 - 1.0)
+                                as u32;
+                            let sample_y = (local.y * preview.height() as f32 / out_height as f32)
+                                .floor()
+                                .clamp(0.0, preview.height() as f32 - 1.0)
+                                as u32;
+                            let pixel = preview.get_pixel(sample_x, sample_y).0;
                             self.hover_pixel = Some((x, y));
                             self.hover_color = Some(pixel);
                             if response.clicked_by(egui::PointerButton::Primary)
