@@ -91,11 +91,8 @@ impl GhdCropApp {
                             source_height,
                         );
                     } else if response.dragged() {
-                        let delta = response.drag_delta();
-                        self.pan += delta - self.last_pan_delta;
-                        self.last_pan_delta = delta;
-                    } else {
-                        self.last_pan_delta = Vec2::ZERO;
+                        // `drag_delta` is already the per-frame pointer movement.
+                        self.pan += response.drag_delta();
                     }
 
                     if self.crop_mode {

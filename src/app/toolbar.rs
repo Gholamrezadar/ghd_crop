@@ -12,6 +12,8 @@ pub(super) enum ToolbarIcon {
 
 const ICON_TEXTURE_SIZE: u32 = 64;
 const ICON_DRAW_SIZE: f32 = 18.0;
+const ICON_REST_ALPHA: u8 = 170;
+const ICON_HOVER_ALPHA: u8 = 235;
 
 /// Holds the rasterized SVG toolbar icons so they are decoded once at startup.
 pub(super) struct ToolbarIcons {
@@ -155,12 +157,6 @@ impl GhdCropApp {
                         {
                             self.show_reset_confirm = true;
                         }
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new(self.settings.format.extension().to_uppercase())
-                                .size(11.0)
-                                .color(MUTED),
-                        );
                     });
                 });
             });
@@ -186,13 +182,8 @@ fn toolbar_button(
     } else {
         PANEL_BG
     };
-    ui.painter().rect(
-        rect,
-        6.0,
-        background,
-        Stroke::new(1.0, EDGE),
-        egui::StrokeKind::Inside,
-    );
+    // Borderless buttons: the fill alone highlights them on hover.
+    ui.painter().rect_filled(rect, 6.0, background);
     // Draw the rasterized SVG icon, tinted to match text colors and hover state.
     if let Some(texture) = icons.texture(icon) {
         let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(ICON_DRAW_SIZE));
@@ -201,9 +192,9 @@ fn toolbar_button(
             icon_rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
             if response.hovered() {
-                Color32::WHITE
+                Color32::from_rgba_unmultiplied(255, 255, 255, ICON_HOVER_ALPHA)
             } else {
-                TEXT
+                Color32::from_rgba_unmultiplied(MUTED.r(), MUTED.g(), MUTED.b(), ICON_REST_ALPHA)
             },
         );
     }
@@ -213,7 +204,10 @@ fn toolbar_button(
 /// Rasterizes an SVG icon string into a tintable white RGBA image.
 fn rasterize_icon(svg: &str) -> Result<egui::ColorImage, String> {
     // The bundled icons use `currentColor`; resolve it to white so egui can tint the texture.
-    let svg = svg.replace("currentColor", "#FFFFFF");
+    let svg = svg
+        .replace("currentColor", "#FFFFFF")
+        // Thin the bundled 2px feather strokes so they stay delicate at toolbar size.
+        .replace("stroke-width=\"2\"", "stroke-width=\"1.5\"");
     let tree = resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default())
         .map_err(|error| format!("invalid SVG: {error}"))?;
     let size = tree.size();
