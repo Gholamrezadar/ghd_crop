@@ -1,37 +1,26 @@
-use eframe::egui;
+mod app;
+mod cli;
+mod core;
 
-fn main() -> eframe::Result {
+use anyhow::Result;
+
+fn main() -> Result<()> {
+    if let Some(args) = cli::parse()? {
+        return cli::run(args);
+    }
+
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([900.0, 600.0])
-            .with_min_inner_size([520.0, 360.0]),
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_inner_size([1120.0, 760.0])
+            .with_min_inner_size([720.0, 480.0]),
         ..Default::default()
     };
 
     eframe::run_native(
         "ghd_crop",
         options,
-        Box::new(|_creation_context| Ok(Box::new(GhdCropApp))),
+        Box::new(|creation_context| Ok(Box::new(app::GhdCropApp::new(creation_context)))),
     )
-}
-
-struct GhdCropApp;
-
-impl eframe::App for GhdCropApp {
-    fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(egui::Color32::from_rgb(23, 25, 29)))
-            .show(context, |ui| {
-                ui.centered_and_justified(|ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.heading(egui::RichText::new("ghd_crop").size(30.0));
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new("Your screenshot workspace is ready.")
-                                .color(egui::Color32::from_rgb(166, 174, 187)),
-                        );
-                    });
-                });
-            });
-    }
+    .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(())
 }
