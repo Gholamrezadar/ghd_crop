@@ -235,6 +235,31 @@ impl GhdCropApp {
         self.pan = Vec2::ZERO;
         self.crop_mode = false;
         self.error = None;
+        self.prefill_unset_pixels();
+    }
+
+    /// Seeds the unset (0 × 0) "Pixels" sentinel with the loaded image's native
+    /// size, so the default output resolution matches the source. Only the
+    /// sentinel is touched: dimensions the user set (or that were already seeded)
+    /// are preserved, and a factory reset re-seeds the still-loaded image.
+    fn prefill_unset_pixels(&mut self) {
+        let Some(source) = self.source.as_ref() else {
+            return;
+        };
+        // Only the unset sentinel (0 × 0) is seeded; real sizes are left alone.
+        let unset = matches!(
+            self.settings.resolution,
+            ResolutionMode::Manual {
+                width: 0,
+                height: 0
+            }
+        );
+        if unset {
+            self.settings.resolution = ResolutionMode::Manual {
+                width: source.width(),
+                height: source.height(),
+            };
+        }
     }
 
     /// Switches between source editing and the composed output preview.
@@ -369,6 +394,8 @@ impl GhdCropApp {
         self.pan = Vec2::ZERO;
         self.zoom = 1.0;
         self.error = None;
+        // Re-seed the Pixels default against the still-loaded image before saving.
+        self.prefill_unset_pixels();
         if let Err(error) = save_settings(&self.settings) {
             self.error = Some(format!(
                 "Defaults restored, but could not save settings: {error}"

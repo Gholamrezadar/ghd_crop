@@ -57,10 +57,9 @@ impl OutputFormat {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum ResolutionMode {
-    #[default]
     Original,
     Scale {
         factor: f32,
@@ -69,10 +68,24 @@ pub enum ResolutionMode {
         width: u32,
         height: u32,
     },
+    /// Default output mode ("Pixels"). The `0 × 0` size is an "unset" sentinel:
+    /// the GUI seeds it with the loaded image's native size on first load, so a
+    /// fresh start exports at the source resolution. Any other size is a
+    /// user-chosen output size and is never overwritten.
     Manual {
         width: u32,
         height: u32,
     },
+}
+
+impl Default for ResolutionMode {
+    fn default() -> Self {
+        // The 0 × 0 "unset" sentinel; the GUI seeds it with the image's native size.
+        Self::Manual {
+            width: 0,
+            height: 0,
+        }
+    }
 }
 
 /// Factory preset output sizes. Seeds `Settings::resolution_presets`, the
@@ -115,7 +128,12 @@ impl Default for Settings {
         Self {
             format: OutputFormat::Png,
             jpeg_quality: 92,
-            resolution: ResolutionMode::Original,
+            // "Pixels" is the default mode. 0 × 0 marks the size as unset so the
+            // GUI can seed it with the loaded image's native resolution.
+            resolution: ResolutionMode::Manual {
+                width: 0,
+                height: 0,
+            },
             resolution_presets: DEFAULT_RESOLUTION_PRESETS.to_vec(),
             resolution_link: false,
             background: [0, 0, 0, 255],
@@ -150,6 +168,14 @@ impl Settings {
             ResolutionMode::Preset { width, height } => ResolutionMode::Preset {
                 width: width.clamp(1, 16_384),
                 height: height.clamp(1, 16_384),
+            },
+            // Keep the 0 × 0 "unset" sentinel intact; clamp only real sizes.
+            ResolutionMode::Manual {
+                width: 0,
+                height: 0,
+            } => ResolutionMode::Manual {
+                width: 0,
+                height: 0,
             },
             ResolutionMode::Manual { width, height } => ResolutionMode::Manual {
                 width: width.clamp(1, 16_384),
@@ -251,5 +277,59 @@ mod tests {
         let cleaned = settings.sanitized();
         assert_eq!(cleaned.resolution_presets.len(), MAX_RESOLUTION_PRESETS);
         assert_eq!(cleaned.resolution_presets[0], (101, 100));
+    }
+
+    /// The factory default is the "Pixels" mode carrying the 0 × 0 unset
+    /// sentinel, which the GUI seeds with the loaded image's native size.
+    #[test]
+    fn default_resolution_is_unset_pixels_sentinel() {
+        assert_eq!(
+            Settings::default().resolution,
+            ResolutionMode::Manual {
+                width: 0,
+                height: 0
+            }
+        );
+        assert_eq!(
+            ResolutionMode::default(),
+            ResolutionMode::Manual {
+                width: 0,
+                height: 0
+            }
+        );
+    }
+
+    /// `sanitized` keeps the exact 0 × 0 unset sentinel intact, but clamps real
+    /// Manual sizes (including partial zeros) into the valid range.
+    #[test]
+    fn sanitized_preserves_unset_sentinel_and_clamps_real_sizes() {
+        let unset = Settings {
+            resolution: ResolutionMode::Manual {
+                width: 0,
+                height: 0,
+            },
+            ..Settings::default()
+        };
+        assert_eq!(
+            unset.sanitized().resolution,
+            ResolutionMode::Manual {
+                width: 0,
+                height: 0
+            }
+        );
+        let partial = Settings {
+            resolution: ResolutionMode::Manual {
+                width: 99_999,
+                height: 0,
+            },
+            ..Settings::default()
+        };
+        assert_eq!(
+            partial.sanitized().resolution,
+            ResolutionMode::Manual {
+                width: 16_384,
+                height: 1
+            }
+        );
     }
 }

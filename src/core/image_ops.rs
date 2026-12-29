@@ -202,6 +202,9 @@ mod tests {
                 width: 4,
                 height: 3,
             }),
+            // Crop at the source resolution; the default "Pixels" mode would
+            // otherwise carry the 0 × 0 unset sentinel.
+            resolution: ResolutionMode::Original,
             ..Settings::default()
         };
         let result = process_image(&source, &settings).unwrap();
