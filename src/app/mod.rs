@@ -14,7 +14,7 @@ use crate::core::{
 use canvas::CropHandle;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use image::RgbaImage;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use toolbar::ToolbarIcons;
 
 /// The settings that change the preview's pixels: crop and background color.
@@ -124,6 +124,34 @@ pub(super) fn widen_popup(ui: &mut egui::Ui) {
     ui.set_min_width(POPUP_MIN_WIDTH);
 }
 
+/// Debounce for auto-saving settings: once the settings have been stable for
+/// this long, they are written to disk, so a burst of edits (slider drag,
+/// typing) results in a single write instead of one per frame.
+const SETTINGS_AUTO_SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// Pure debounce decision for auto-save. Given the live settings, the last-saved
+/// snapshot, and when the settings first diverged, returns the (possibly updated)
+/// divergence start time and whether a write should happen now. Extracted from
+/// `auto_save_settings` so the timing logic can be unit-tested without a GUI.
+fn auto_save_due(
+    settings: &Settings,
+    saved: Option<&Settings>,
+    dirty_since: Option<Instant>,
+    now: Instant,
+) -> (Option<Instant>, bool) {
+    let Some(saved) = saved else {
+        return (dirty_since, false);
+    };
+    if settings == saved {
+        // Back in sync with disk: nothing pending.
+        return (None, false);
+    }
+    // Track when the settings first diverged; write once they are stable long enough.
+    let started = dirty_since.unwrap_or(now);
+    let due = now.duration_since(started) >= SETTINGS_AUTO_SAVE_DELAY;
+    (Some(started), due)
+}
+
 pub struct GhdCropApp {
     source: Option<RgbaImage>,
     texture: Option<egui::TextureHandle>,
@@ -134,6 +162,12 @@ pub struct GhdCropApp {
     /// The settings last evaluated, so invalid output sizes are reported once per change.
     preview_settings: Option<Settings>,
     settings: Settings,
+    /// The settings as of the last successful write to disk. Auto-save compares
+    /// the live settings against this snapshot to detect user edits.
+    saved_settings: Option<Settings>,
+    /// When the live settings first diverged from `saved_settings`; the debounced
+    /// auto-save writes once they have been stable for `SETTINGS_AUTO_SAVE_DELAY`.
+    settings_dirty_since: Option<Instant>,
     zoom: f32,
     pan: Vec2,
     crop_mode: bool,
@@ -159,6 +193,8 @@ impl GhdCropApp {
     /// Creates the app, applies the visual theme, loads remembered settings, and checks clipboard.
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         style::set_visual_style(&cc.egui_ctx);
+        let settings = load_settings();
+        let saved_settings = Some(settings.clone());
         let mut app = Self {
             source: None,
             texture: None,
@@ -166,7 +202,9 @@ impl GhdCropApp {
             preview_texture: None,
             preview_key: None,
             preview_settings: None,
-            settings: load_settings(),
+            settings,
+            saved_settings,
+            settings_dirty_since: None,
             zoom: 1.0,
             pan: Vec2::ZERO,
             crop_mode: false,
@@ -371,7 +409,10 @@ impl GhdCropApp {
         let path = path.with_extension(extension);
         match export_image(&output, &path, &self.settings) {
             Ok(()) => match save_settings(&self.settings) {
-                Ok(()) => self.toast(format!("Saved {} × {}", output.width(), output.height())),
+                Ok(()) => {
+                    self.mark_settings_saved();
+                    self.toast(format!("Saved {} × {}", output.width(), output.height()));
+                }
                 Err(error) => {
                     self.toast("Saved image, but settings could not be remembered".into());
                     self.error = Some(error.to_string());
@@ -384,6 +425,39 @@ impl GhdCropApp {
     /// Stores a short-lived success message for non-blocking feedback.
     fn toast(&mut self, message: String) {
         self.toast = Some((message, Instant::now()));
+    }
+
+    /// Records that the current settings are now on disk, clearing any pending
+    /// auto-save. Called after every successful explicit save.
+    fn mark_settings_saved(&mut self) {
+        self.saved_settings = Some(self.settings.clone());
+        self.settings_dirty_since = None;
+    }
+
+    /// Persists settings shortly after they change (presets, resolution, format,
+    /// crop, ...), so edits survive a relaunch without needing an image save.
+    /// Debounced: the write happens once the settings have been stable for
+    /// `SETTINGS_AUTO_SAVE_DELAY`, so a burst of edits results in a single write.
+    fn auto_save_settings(&mut self) {
+        let now = Instant::now();
+        let (dirty_since, due) = auto_save_due(
+            &self.settings,
+            self.saved_settings.as_ref(),
+            self.settings_dirty_since,
+            now,
+        );
+        if !due {
+            self.settings_dirty_since = dirty_since;
+            return;
+        }
+        match save_settings(&self.settings) {
+            Ok(()) => self.mark_settings_saved(),
+            Err(error) => {
+                // Surface the failure; the next debounce cycle retries.
+                self.error = Some(format!("Could not save settings: {error}"));
+                self.settings_dirty_since = None;
+            }
+        }
     }
 
     /// Restores factory settings and persists them; the currently loaded image remains untouched.
@@ -401,6 +475,7 @@ impl GhdCropApp {
                 "Defaults restored, but could not save settings: {error}"
             ));
         } else {
+            self.mark_settings_saved();
             self.toast("Settings restored to defaults".into());
         }
     }
@@ -499,6 +574,9 @@ impl eframe::App for GhdCropApp {
         self.reset_confirmation(&ctx);
         self.help_window(&ctx);
         self.message_overlay(&ctx);
+        // Auto-save: persist settings shortly after they change so presets,
+        // resolution, and other edits survive a relaunch.
+        self.auto_save_settings();
     }
 }
 
@@ -537,5 +615,50 @@ mod tests {
             .collect();
         assert!(!add_resolution_preset(&mut full, (9999, 100)));
         assert_eq!(full.len(), MAX_RESOLUTION_PRESETS);
+    }
+
+    /// The auto-save debounce writes only once the settings have been stable for
+    /// the delay, keeps its original divergence timestamp, and clears cleanly when
+    /// the settings revert to what is already on disk.
+    #[test]
+    fn auto_save_debounces_until_settings_are_stable() {
+        let base = Settings::default();
+        let changed = Settings {
+            resolution_presets: vec![(1280, 720), (800, 600)],
+            ..Settings::default()
+        };
+        let t0 = Instant::now();
+
+        // No snapshot yet: never due.
+        let (dirty, due) = auto_save_due(&base, None, None, t0);
+        assert!(dirty.is_none());
+        assert!(!due);
+
+        // Settings match the snapshot: nothing pending, not due.
+        let (dirty, due) = auto_save_due(&base, Some(&base), None, t0);
+        assert!(dirty.is_none());
+        assert!(!due);
+
+        // First divergence: starts the timer but is not due yet.
+        let (dirty, due) = auto_save_due(&changed, Some(&base), None, t0);
+        assert_eq!(dirty, Some(t0));
+        assert!(!due);
+
+        // Still inside the debounce window: not due, timer unchanged.
+        let soon = t0 + Duration::from_millis(400);
+        let (dirty, due) = auto_save_due(&changed, Some(&base), dirty, soon);
+        assert_eq!(dirty, Some(t0));
+        assert!(!due);
+
+        // Past the debounce window: due, and the timer keeps its original start.
+        let later = t0 + Duration::from_millis(600);
+        let (dirty, due) = auto_save_due(&changed, Some(&base), dirty, later);
+        assert_eq!(dirty, Some(t0));
+        assert!(due);
+
+        // Reverting to the saved settings clears the pending timer.
+        let (dirty, due) = auto_save_due(&base, Some(&base), Some(t0), later);
+        assert!(dirty.is_none());
+        assert!(!due);
     }
 }
