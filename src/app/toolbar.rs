@@ -113,9 +113,9 @@ impl GhdCropApp {
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    // The "+" button opens a file dialog (same as Ctrl+N), replacing
+                    // The "+" button opens a file dialog (same as Ctrl+O), replacing
                     // the old "new / clear" behavior.
-                    if toolbar_button(ui, &self.icons, ToolbarIcon::New, "Open image", "Ctrl+N")
+                    if toolbar_button(ui, &self.icons, ToolbarIcon::New, "Open image", "Ctrl+O")
                         .clicked()
                     {
                         self.open_file_dialog(&ctx);

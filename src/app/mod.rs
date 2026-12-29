@@ -544,10 +544,10 @@ impl GhdCropApp {
     /// Handles global keyboard commands while letting focused text fields keep normal editing keys.
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let input = ctx.input(|input| input.clone());
-        // Ctrl+N opens the file dialog (the "+" toolbar button does the same),
+        // Ctrl+O opens the file dialog (the "+" toolbar button does the same),
         // replacing the old "new / clear" behavior.
         if !ctx.egui_wants_keyboard_input()
-            && input.key_pressed(egui::Key::N)
+            && input.key_pressed(egui::Key::O)
             && input.modifiers.command
         {
             self.open_file_dialog(ctx);

@@ -179,7 +179,7 @@ impl GhdCropApp {
                 ui,
                 "file-shortcuts",
                 &[
-                    ("Ctrl+N", "Open image"),
+                    ("Ctrl+O", "Open image"),
                     ("Ctrl+V", "Paste image"),
                     ("Ctrl+S", "Save image"),
                 ],

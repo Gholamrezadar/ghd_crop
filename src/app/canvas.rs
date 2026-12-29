@@ -258,7 +258,7 @@ impl GhdCropApp {
                             // Plain ASCII modifier names: the bundled fonts lack the
                             // ⇧/⌥ glyphs (they would render as tofu boxes).
                             egui::RichText::new(
-                                "0: fit | Shift/Alt + scroll: pan | Space: fullscreen",
+                                "0: fit | Shift/Alt + scroll: pan | Space: fullscreen | Alt+click: pick color",
                             )
                             .size(9.5)
                             .color(FAINT),
