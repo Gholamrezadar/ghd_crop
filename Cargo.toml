@@ -8,10 +8,38 @@ description = "A small, fast screenshot cropping utility"
 anyhow = "1"
 arboard = "3"
 clap = { version = "4", features = ["derive"] }
-eframe = "0.31"
+# Default eframe features minus `accesskit`: the GUI is identical, we just drop
+# the screen-reader bridge (and its large `windows` dependency tree) to save size.
+# `winit/default` is intentionally omitted — it only re-enables rwh_06 (already
+# on via eframe) plus Linux x11/wayland, none of which affect this Windows build.
+eframe = { version = "0.31", default-features = false, features = [
+    "default_fonts",
+    "glow",
+    "wayland",
+    "web_screen_reader",
+    "x11",
+] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico"] }
-resvg = "0.45"
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
+
+# Build-time only: resvg rasterizes the SVG toolbar icons into PNGs (see
+# build.rs). Build-dependencies are never linked into the shipped binary.
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+resvg = "0.45"
+
+[profile.release]
+# EXPERIMENT: size-optimized codegen (trading some throughput for bytes).
+opt-level = "s"
+# Shrink the shipped binary: fat LTO + a single codegen unit let the linker
+# drop dead code and merge duplicate generics across crates.
+lto = "fat"
+codegen-units = 1
+# Strip the COFF symbol table from the exe (debug info lives in the .pdb).
+strip = true
+# Errors propagate via Result/anyhow and panics are never caught, so aborting
+# on panic is safe and removes unwind tables / landing pads.
+panic = "abort"
 
