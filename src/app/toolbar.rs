@@ -26,6 +26,8 @@ impl ToolbarIcon {
 const ICON_DRAW_SIZE: f32 = 18.0;
 const ICON_REST_ALPHA: u8 = 170;
 const ICON_HOVER_ALPHA: u8 = 235;
+/// Text size for the settings button's output-format label.
+const FORMAT_LABEL_SIZE: f32 = 11.5;
 
 /// Holds the rasterized SVG toolbar icons so they are decoded once at startup.
 pub(super) struct ToolbarIcons {
@@ -142,12 +144,14 @@ impl GhdCropApp {
                         self.save();
                     }
                     ui.separator();
-                    if toolbar_button(
+                    // Settings button doubles as a format readout: gear icon plus the
+                    // active output format, since resolution now lives in the toolbar.
+                    if toolbar_button_labeled(
                         ui,
                         &self.icons,
                         ToolbarIcon::Settings,
-                        "Export format and resolution",
-                        "",
+                        format_name(self.settings.format),
+                        "Export format and quality",
                     )
                     .clicked()
                     {
@@ -539,6 +543,61 @@ fn toolbar_button_state(
             tint,
         );
     }
+    response
+}
+
+/// Creates a toolbar button that pairs an icon with a text label. Used for the
+/// settings button, which shows the active output format next to the gear now
+/// that resolution lives in the toolbar. The button hugs its content; hover
+/// tint and tooltip behave like `toolbar_button`.
+fn toolbar_button_labeled(
+    ui: &mut egui::Ui,
+    icons: &ToolbarIcons,
+    icon: ToolbarIcon,
+    text: &str,
+    tooltip: &str,
+) -> egui::Response {
+    const HEIGHT: f32 = 28.0;
+    const PAD_X: f32 = 8.0;
+    const ICON_TEXT_GAP: f32 = 5.0;
+    // Measure the label so the button can hug its content.
+    let galley = ui.painter().layout_no_wrap(
+        text.to_string(),
+        egui::FontId::proportional(FORMAT_LABEL_SIZE),
+        Color32::WHITE,
+    );
+    let text_width = galley.size().x;
+    let width = PAD_X + ICON_DRAW_SIZE + ICON_TEXT_GAP + text_width + PAD_X;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::click());
+    let response = response.on_hover_text(tooltip);
+    let hovered = response.hovered();
+    // Borderless button: the fill alone highlights it on hover, like the icon buttons.
+    ui.painter()
+        .rect_filled(rect, 6.0, if hovered { PANEL_HI } else { PANEL_BG });
+    // Icon and text share one tint: brighter on hover, muted at rest.
+    let tint = if hovered {
+        Color32::from_rgba_unmultiplied(255, 255, 255, ICON_HOVER_ALPHA)
+    } else {
+        Color32::from_rgba_unmultiplied(MUTED.r(), MUTED.g(), MUTED.b(), ICON_REST_ALPHA)
+    };
+    // Icon sits left, vertically centered.
+    if let Some(texture) = icons.texture(icon) {
+        let icon_center = Pos2::new(rect.left() + PAD_X + ICON_DRAW_SIZE / 2.0, rect.center().y);
+        let icon_rect = Rect::from_center_size(icon_center, Vec2::splat(ICON_DRAW_SIZE));
+        ui.painter().image(
+            texture.id(),
+            icon_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            tint,
+        );
+    }
+    // Text sits right of the icon, vertically centered.
+    let text_pos = Pos2::new(
+        rect.left() + PAD_X + ICON_DRAW_SIZE + ICON_TEXT_GAP,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter()
+        .galley_with_override_text_color(text_pos, galley, tint);
     response
 }
 

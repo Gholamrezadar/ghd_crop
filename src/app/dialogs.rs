@@ -5,7 +5,8 @@ const MODAL_TEXT_SIZE: f32 = 12.5;
 const MODAL_CONTROL_HEIGHT: f32 = 28.0;
 
 impl GhdCropApp {
-    /// Shows format, quality, resolution mode, presets, and manual dimensions.
+    /// Shows the output format and JPEG quality. Resolution lives in the toolbar,
+    /// so this dialog no longer duplicates it.
     pub(super) fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.show_settings {
             return;
@@ -65,106 +66,10 @@ impl GhdCropApp {
                 });
             }
 
-            // Output dimensions section: mode selector plus controls for the active mode.
-            ui.add_space(14.0);
-            section_label(ui, "Output dimensions");
-            egui::ComboBox::from_id_salt("resolution-choice")
-                .width(304.0)
-                .selected_text(resolution_name(self.settings.resolution))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(
-                        &mut self.settings.resolution,
-                        ResolutionMode::Original,
-                        "Original / crop size",
-                    );
-                    ui.selectable_value(
-                        &mut self.settings.resolution,
-                        ResolutionMode::Scale { factor: 2.0 },
-                        "Scale factor",
-                    );
-                    ui.selectable_value(
-                        &mut self.settings.resolution,
-                        ResolutionMode::Preset {
-                            width: 1920,
-                            height: 1080,
-                        },
-                        "Preset size",
-                    );
-                    ui.selectable_value(
-                        &mut self.settings.resolution,
-                        ResolutionMode::Manual {
-                            width: 1280,
-                            height: 720,
-                        },
-                        "Manual X / Y",
-                    );
-                });
-            match &mut self.settings.resolution {
-                ResolutionMode::Scale { factor } => {
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Factor").color(MUTED));
-                        ui.add(
-                            egui::DragValue::new(factor)
-                                .range(0.01..=16.0)
-                                .speed(0.05)
-                                .suffix("×"),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            for (label, value) in [("2×", 2.0), ("1×", 1.0), ("½", 0.5)] {
-                                if chip_button(ui, label, *factor == value).clicked() {
-                                    *factor = value;
-                                }
-                            }
-                        });
-                    });
-                }
-                ResolutionMode::Preset { width, height } => {
-                    ui.add_space(2.0);
-                    // The current dimensions double as the highlight and the save target.
-                    let current = (*width, *height);
-                    egui::ComboBox::from_id_salt("resolution-preset")
-                        .width(304.0)
-                        .selected_text(format!("{} × {}", current.0, current.1))
-                        // Keep the dropdown open while presets are deleted or saved.
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .show_ui(ui, |ui| {
-                            // Widen the dropdown without touching the font size.
-                            widen_popup(ui);
-                            if let Some((w, h)) = resolution_preset_rows(
-                                ui,
-                                &mut self.settings.resolution_presets,
-                                current,
-                                current,
-                            ) {
-                                *width = w;
-                                *height = h;
-                            }
-                        });
-                }
-                ResolutionMode::Manual { width, height } => {
-                    ui.add_space(2.0);
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Width").color(MUTED));
-                        ui.add(
-                            egui::DragValue::new(width)
-                                .range(1..=16_384)
-                                .suffix(" px"),
-                        );
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new("Height").color(MUTED));
-                        ui.add(
-                            egui::DragValue::new(height)
-                                .range(1..=16_384)
-                                .suffix(" px"),
-                        );
-                    });
-                }
-                ResolutionMode::Original => {}
-            }
             if self.settings.format == OutputFormat::Ico {
-                ui.add_space(4.0);
-                // Quiet notice explaining the ICO dimension limit.
+                ui.add_space(14.0);
+                // Quiet notice explaining the ICO dimension limit; resolution is set
+                // in the toolbar, so point there instead of a control in this dialog.
                 egui::Frame::new()
                     .fill(FIELD_BG)
                     .stroke(Stroke::new(1.0, EDGE))
@@ -173,7 +78,7 @@ impl GhdCropApp {
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new(
-                                "ICO supports images up to 256 × 256. Choose a size above if needed.",
+                                "ICO supports images up to 256 × 256. Set the size in the toolbar if needed.",
                             )
                             .size(11.0)
                             .color(MUTED),
@@ -650,45 +555,6 @@ fn danger_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         Stroke::new(1.0, DANGER_STROKE),
         Vec2::new(140.0, 24.0),
     )
-}
-
-/// Compact preset chip; the active preset is highlighted with the accent border.
-fn chip_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
-    let (fill, stroke) = if active {
-        (WIDGET_ACTIVE, Stroke::new(1.0, ACCENT))
-    } else {
-        (PANEL_HI, Stroke::new(1.0, EDGE))
-    };
-    styled_button(
-        ui,
-        label,
-        TEXT,
-        fill,
-        WIDGET_HOVER,
-        WIDGET_ACTIVE,
-        stroke,
-        Vec2::new(38.0, 26.0),
-    )
-}
-
-/// Returns the concise format label used by the settings selector.
-fn format_name(format: OutputFormat) -> &'static str {
-    match format {
-        OutputFormat::Png => "PNG",
-        OutputFormat::Jpeg => "JPEG",
-        OutputFormat::Webp => "WebP",
-        OutputFormat::Ico => "ICO",
-    }
-}
-
-/// Returns the active resolution mode label for the settings selector.
-fn resolution_name(mode: ResolutionMode) -> &'static str {
-    match mode {
-        ResolutionMode::Original => "Original / crop size",
-        ResolutionMode::Scale { .. } => "Scale factor",
-        ResolutionMode::Preset { .. } => "Preset size",
-        ResolutionMode::Manual { .. } => "Manual X / Y",
-    }
 }
 
 /// Parses RGB or RGBA hex input; six-digit values default to full opacity.

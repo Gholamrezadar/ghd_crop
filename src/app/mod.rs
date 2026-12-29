@@ -152,6 +152,17 @@ fn auto_save_due(
     (Some(started), due)
 }
 
+/// Returns the concise output-format label ("PNG", "JPEG", ...) used by the
+/// settings dialog selector and the toolbar's format readout button.
+pub(super) fn format_name(format: OutputFormat) -> &'static str {
+    match format {
+        OutputFormat::Png => "PNG",
+        OutputFormat::Jpeg => "JPEG",
+        OutputFormat::Webp => "WebP",
+        OutputFormat::Ico => "ICO",
+    }
+}
+
 pub struct GhdCropApp {
     source: Option<RgbaImage>,
     texture: Option<egui::TextureHandle>,
