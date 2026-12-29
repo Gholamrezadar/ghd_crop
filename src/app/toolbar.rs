@@ -97,16 +97,19 @@ impl ToolbarIcons {
 
 impl GhdCropApp {
     /// Draws the compact toolbar; icon actions expose labels and shortcuts on hover.
-    pub(super) fn toolbar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("toolbar")
-            .exact_height(40.0)
+    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
+        // The toolbar reserves the top strip on the parent Ui's cursor; the canvas
+        // central panel fills what remains. Context is Arc-backed, so cloning is cheap.
+        let ctx = ui.ctx().clone();
+        egui::Panel::top("toolbar")
+            .exact_size(40.0)
             // No stroke: the toolbar is separated from the canvas by its fill alone.
             .frame(
                 egui::Frame::new()
                     .fill(PANEL_BG)
                     .inner_margin(egui::Margin::symmetric(10, 4)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     if toolbar_button(ui, &self.icons, ToolbarIcon::New, "New / clear", "Ctrl+N")
                         .clicked()
@@ -129,7 +132,7 @@ impl GhdCropApp {
                     )
                     .clicked()
                     {
-                        if let Err(error) = self.paste_from_clipboard(ctx) {
+                        if let Err(error) = self.paste_from_clipboard(&ctx) {
                             self.error = Some(error);
                         }
                     }
@@ -160,7 +163,7 @@ impl GhdCropApp {
                     )
                     .clicked();
                     if crop_clicked && self.source.is_some() {
-                        self.set_crop_mode(!self.crop_mode, ctx);
+                        self.set_crop_mode(!self.crop_mode, &ctx);
                     }
                     // Crop margin controls: pixels trimmed from each source edge. The four
                     // inputs read and write the same `settings.crop` the canvas handles use,
@@ -342,7 +345,7 @@ impl GhdCropApp {
                         .width(92.0)
                         // Keep the dropdown open while presets are deleted or saved;
                         // picking a size closes it explicitly below.
-                        .close_behavior(egui::popup::PopupCloseBehavior::CloseOnClickOutside)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show_ui(ui, |ui| {
                             // Widen the dropdown without touching the font size.
                             widen_popup(ui);
@@ -356,7 +359,7 @@ impl GhdCropApp {
                                 )
                                 .clicked()
                             {
-                                ui.memory_mut(|mem| mem.close_popup());
+                                egui::Popup::close_all(&ctx);
                             }
                             if ui
                                 .selectable_value(
@@ -369,7 +372,7 @@ impl GhdCropApp {
                                 )
                                 .clicked()
                             {
-                                ui.memory_mut(|mem| mem.close_popup());
+                                egui::Popup::close_all(&ctx);
                             }
                             if ui
                                 .selectable_value(
@@ -381,7 +384,7 @@ impl GhdCropApp {
                                 )
                                 .clicked()
                             {
-                                ui.memory_mut(|mem| mem.close_popup());
+                                egui::Popup::close_all(&ctx);
                             }
                             ui.separator();
                             // Editable preset rows: select, delete, or save the current size.
@@ -724,7 +727,7 @@ mod tests {
             ),
         ] {
             let image = decode_icon(png).unwrap_or_else(|error| panic!("{name}: {error}"));
-            let visible = image.pixels.iter().filter(|pixel| pixel.a() > 0).count();
+            let visible = image.pixels().iter().filter(|pixel| pixel.a() > 0).count();
             assert!(visible > 0, "{name} icon rendered empty");
         }
     }

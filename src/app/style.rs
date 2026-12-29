@@ -3,7 +3,10 @@ use super::*;
 /// Applies the app's restrained dark palette and compact typography to egui.
 /// Every color comes from `theme.rs` so the whole UI can be retuned in one place.
 pub(super) fn set_visual_style(ctx: &egui::Context) {
-    let mut style = (*ctx.style()).clone();
+    // 0.38 follows the OS theme by default; pin dark so the restrained palette
+    // below is always the one in use (the app is dark-only).
+    ctx.set_theme(egui::Theme::Dark);
+    let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
     style.visuals.dark_mode = true;
     style.visuals.panel_fill = APP_BG;
     style.visuals.window_fill = PANEL_BG;
@@ -27,5 +30,5 @@ pub(super) fn set_visual_style(ctx: &egui::Context) {
     style
         .text_styles
         .insert(egui::TextStyle::Heading, egui::FontId::proportional(16.0));
-    ctx.set_style(style);
+    ctx.set_style_of(egui::Theme::Dark, style);
 }

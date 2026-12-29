@@ -127,7 +127,7 @@ impl GhdCropApp {
                         .width(304.0)
                         .selected_text(format!("{} × {}", current.0, current.1))
                         // Keep the dropdown open while presets are deleted or saved.
-                        .close_behavior(egui::popup::PopupCloseBehavior::CloseOnClickOutside)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                         .show_ui(ui, |ui| {
                             // Widen the dropdown without touching the font size.
                             widen_popup(ui);
@@ -473,7 +473,7 @@ impl GhdCropApp {
     /// Shows errors prominently and keeps success confirmations as brief transient feedback.
     pub(super) fn message_overlay(&mut self, ctx: &egui::Context) {
         if let Some(message) = self.error.clone() {
-            egui::Area::new(egui::Id::new("error-toast"))
+            egui::Area::new(egui::Id::unique("error-toast"))
                 .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 68.0))
                 .show(ctx, |ui| {
                     egui::Frame::new()
@@ -492,7 +492,7 @@ impl GhdCropApp {
                 });
         } else if let Some((message, started)) = &self.toast {
             if started.elapsed() < Duration::from_secs(2) {
-                egui::Area::new(egui::Id::new("success-toast"))
+                egui::Area::new(egui::Id::unique("success-toast"))
                     .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -42.0))
                     .show(ctx, |ui| {
                         egui::Frame::new()
@@ -514,12 +514,12 @@ impl GhdCropApp {
 
 /// Gives dialogs a centered starting position while keeping them freely draggable.
 fn modal_default_pos(ctx: &egui::Context) -> Pos2 {
-    ctx.screen_rect().center() + Vec2::new(0.0, -36.0)
+    ctx.content_rect().center() + Vec2::new(0.0, -36.0)
 }
 
 /// Builds the shared rounded, softly shadowed modal frame with the given inner margin.
 fn modal_frame(ctx: &egui::Context, inner_margin: i8) -> egui::Frame {
-    egui::Frame::window(&ctx.style())
+    egui::Frame::window(&ctx.global_style())
         .fill(PANEL_BG)
         .stroke(Stroke::new(1.0, EDGE))
         .corner_radius(12)

@@ -77,7 +77,7 @@ pub(super) fn resolution_preset_rows(
                     picked = Some((width, height));
                     // The dropdown closes on outside clicks only, so a selection
                     // closes itself (same pattern as egui's own color picker).
-                    ui.memory_mut(|mem| mem.close_popup());
+                    egui::Popup::close_all(ui.ctx());
                 }
             });
         });
@@ -381,7 +381,9 @@ impl GhdCropApp {
     /// Handles global keyboard commands while letting focused text fields keep normal editing keys.
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let input = ctx.input(|input| input.clone());
-        if !ctx.wants_keyboard_input() && input.key_pressed(egui::Key::N) && input.modifiers.command
+        if !ctx.egui_wants_keyboard_input()
+            && input.key_pressed(egui::Key::N)
+            && input.modifiers.command
         {
             self.source = None;
             self.texture = None;
@@ -393,28 +395,31 @@ impl GhdCropApp {
             self.settings.crop = None;
             self.error = None;
         }
-        // egui-winit intercepts Ctrl+V and forwards it only as `Event::Paste` (the raw
-        // `Key::V` event is swallowed), so listen for that event and run the same
-        // clipboard-paste path the toolbar button uses.
+        // egui-winit intercepts Ctrl+V and forwards it as `Event::Paste` (when the
+        // clipboard holds text) or `Event::PasteImage` (when it holds only an image,
+        // e.g. a Snipping Tool screenshot). The raw `Key::V` press is swallowed either
+        // way, so listen for both and run the same image-paste path the toolbar uses.
         let paste_requested = input
             .events
             .iter()
-            .any(|event| matches!(event, egui::Event::Paste(_)));
-        if !ctx.wants_keyboard_input() && paste_requested {
+            .any(|event| matches!(event, egui::Event::Paste(_) | egui::Event::PasteImage(_)));
+        if !ctx.egui_wants_keyboard_input() && paste_requested {
             if let Err(error) = self.paste_from_clipboard(ctx) {
                 self.error = Some(error);
             }
         }
-        if !ctx.wants_keyboard_input() && input.key_pressed(egui::Key::S) && input.modifiers.command
+        if !ctx.egui_wants_keyboard_input()
+            && input.key_pressed(egui::Key::S)
+            && input.modifiers.command
         {
             self.save();
         }
-        if !ctx.wants_keyboard_input() && input.key_pressed(egui::Key::Num0) {
+        if !ctx.egui_wants_keyboard_input() && input.key_pressed(egui::Key::Num0) {
             self.zoom = 1.0;
             self.pan = Vec2::ZERO;
             self.fullscreen_scale = false;
         }
-        if !ctx.wants_keyboard_input()
+        if !ctx.egui_wants_keyboard_input()
             && input.key_pressed(egui::Key::Space)
             && self.source.is_some()
         {
@@ -427,7 +432,7 @@ impl GhdCropApp {
             }
         }
         if self.fullscreen_view
-            && !ctx.wants_keyboard_input()
+            && !ctx.egui_wants_keyboard_input()
             && input.key_pressed(egui::Key::Escape)
         {
             self.fullscreen_view = false;
@@ -437,7 +442,7 @@ impl GhdCropApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
         // `?` (Shift+/) or F1 toggles the keyboard-shortcuts reference.
-        if !ctx.wants_keyboard_input()
+        if !ctx.egui_wants_keyboard_input()
             && (input.key_pressed(egui::Key::Questionmark) || input.key_pressed(egui::Key::F1))
         {
             self.show_help = !self.show_help;
@@ -447,22 +452,26 @@ impl GhdCropApp {
 
 impl eframe::App for GhdCropApp {
     /// Composes the window from toolbar, status strip, canvas, and secondary dialogs.
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.handle_shortcuts(ctx);
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        // The root Ui spans the viewport with no margin or background. Side panels
+        // reserve their edges from it; dialogs and overlays layer on top through the
+        // shared Context (cheap to clone, Arc-backed).
+        let ctx = ui.ctx().clone();
+        self.handle_shortcuts(&ctx);
         // Toolbar: compact, icon-led actions for the screenshot-to-export loop.
         if !self.fullscreen_view {
-            self.toolbar(ctx);
+            self.toolbar(ui);
             // Status: dimensions and live pixel readout stay anchored below the canvas.
-            self.status_bar(ctx);
+            self.status_bar(ui);
         }
         // Canvas: the image is the workspace's primary focus.
-        self.canvas(ctx);
+        self.canvas(ui);
         // Dialogs: keep secondary controls in centered, quiet overlays.
-        self.settings_window(ctx);
-        self.color_window(ctx);
-        self.reset_confirmation(ctx);
-        self.help_window(ctx);
-        self.message_overlay(ctx);
+        self.settings_window(&ctx);
+        self.color_window(&ctx);
+        self.reset_confirmation(&ctx);
+        self.help_window(&ctx);
+        self.message_overlay(&ctx);
     }
 }
 

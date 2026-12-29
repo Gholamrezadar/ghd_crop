@@ -12,7 +12,11 @@ clap = { version = "4", features = ["derive"] }
 # the screen-reader bridge (and its large `windows` dependency tree) to save size.
 # `winit/default` is intentionally omitted — it only re-enables rwh_06 (already
 # on via eframe) plus Linux x11/wayland, none of which affect this Windows build.
-eframe = { version = "0.31", default-features = false, features = [
+# `clipboard` is explicit from egui 0.37 on (it used to be hard-wired): without it
+# egui falls back to an in-app simulated clipboard and OS paste (text AND images,
+# via `Event::PasteImage`) silently stops working.
+eframe = { version = "0.38", default-features = false, features = [
+    "clipboard",
     "default_fonts",
     "glow",
     "wayland",

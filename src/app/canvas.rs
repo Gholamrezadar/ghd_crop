@@ -15,11 +15,15 @@ pub(super) enum CropHandle {
 
 impl GhdCropApp {
     /// Draws the image workspace, crop overlay, pixel inspection, and canvas navigation.
-    pub(super) fn canvas(&mut self, ctx: &egui::Context) {
-        self.refresh_preview(ctx);
+    pub(super) fn canvas(&mut self, ui: &mut egui::Ui) {
+        // The toolbar/status panels reserve their strips on this Ui's cursor, so the
+        // central panel fills only what's left. Context is Arc-backed: cloning it is
+        // cheap and lets the closure below keep using `ctx` without fighting the borrow.
+        let ctx = ui.ctx().clone();
+        self.refresh_preview(&ctx);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(APP_BG).inner_margin(0.0))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let rect = ui.available_rect_before_wrap();
                 let response = ui.allocate_rect(rect, Sense::click_and_drag());
                 let painter = ui.painter_at(rect);
@@ -194,7 +198,7 @@ impl GhdCropApp {
 
                 // Double-click anywhere in the canvas to commit the crop preview and exit editing.
                 if self.crop_mode && response.double_clicked_by(egui::PointerButton::Primary) {
-                    self.set_crop_mode(false, ctx);
+                    self.set_crop_mode(false, &ctx);
                 }
 
                 // Canvas navigation honors modifier gestures while keeping wheel-only zoom fast.
@@ -230,16 +234,16 @@ impl GhdCropApp {
     }
 
     /// Shows output dimensions, pointer pixel data, and terse navigation hints.
-    pub(super) fn status_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(26.0)
+    pub(super) fn status_bar(&mut self, ui: &mut egui::Ui) {
+        egui::Panel::bottom("status")
+            .exact_size(26.0)
             // No stroke: the bar is separated from the canvas by its fill alone.
             .frame(
                 egui::Frame::new()
                     .fill(PANEL_BG)
                     .inner_margin(egui::Margin::symmetric(12, 3)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     if let Some(source) = &self.source {
                         let resolution = output_dimensions(source, &self.settings)

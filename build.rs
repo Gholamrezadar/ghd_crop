@@ -72,7 +72,7 @@ fn rasterize_icon(svg: &str) -> Result<Vec<u8>, String> {
 
     let mut rgba = pixmap.take();
     // resvg outputs premultiplied alpha; PNG (and egui) expect straight alpha.
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let alpha = pixel[3];
         if alpha == 0 {
             pixel.copy_from_slice(&[0, 0, 0, 0]);
