@@ -1,66 +1,89 @@
 use super::{CropRect, OutputFormat, ResolutionMode, Settings};
 use anyhow::{bail, Context, Result};
-use image::{codecs::jpeg::JpegEncoder, ImageEncoder, Rgba, RgbaImage};
+use image::{codecs::jpeg::JpegEncoder, ImageEncoder, RgbaImage};
 use std::{fs::File, io::BufWriter, path::Path};
 
-/// Applies crop and signed padding to a new buffer without resampling. The source is never modified.
-/// This is the preview path: output sizing is applied separately so the live preview can stretch
-/// the cached buffer instead of re-resampling pixels on every resolution edit.
+/// Resolved geometry for the resize → crop pipeline.
+struct Layout {
+    /// Size of the full source after the resolution step.
+    resized: (u32, u32),
+    /// Crop rectangle mapped into resized-image coordinates.
+    crop: CropRect,
+}
+
+/// Computes the resize target and maps the crop rectangle proportionally into it.
+/// Both the export path and the live dimension readout use this so they always agree.
+/// Crop happens *after* resize: the crop rect is stored in source coordinates and is
+/// scaled into the resized image, so a preset/manual size describes the full image
+/// and the crop then cuts a region out of it.
+fn layout(source: &RgbaImage, settings: &Settings) -> Result<Layout> {
+    if source.width() == 0 || source.height() == 0 {
+        bail!("The source image is empty");
+    }
+    let resized = target_dimensions(source.dimensions(), settings);
+    validate_dimensions(resized.0, resized.1)?;
+    let crop = normalized_crop(source, settings)?;
+    // Map the crop's edges (not just its size) so it can never exceed the resized bounds.
+    let scale_x = resized.0 as f64 / f64::from(source.width());
+    let scale_y = resized.1 as f64 / f64::from(source.height());
+    let x = (crop.x as f64 * scale_x)
+        .round()
+        .clamp(0.0, resized.0 as f64 - 1.0) as u32;
+    let x_end = ((crop.x + crop.width) as f64 * scale_x)
+        .round()
+        .clamp(x as f64 + 1.0, resized.0 as f64) as u32;
+    let y = (crop.y as f64 * scale_y)
+        .round()
+        .clamp(0.0, resized.1 as f64 - 1.0) as u32;
+    let y_end = ((crop.y + crop.height) as f64 * scale_y)
+        .round()
+        .clamp(y as f64 + 1.0, resized.1 as f64) as u32;
+    Ok(Layout {
+        resized,
+        crop: CropRect {
+            x,
+            y,
+            width: x_end - x,
+            height: y_end - y,
+        },
+    })
+}
+
+/// Preview path: applies the crop at natural resolution, without resampling.
+/// The resolution step is represented on screen by stretching this cached buffer, so
+/// editing the output size never forces an expensive re-composite.
 pub fn compose_image(source: &RgbaImage, settings: &Settings) -> Result<RgbaImage> {
     if source.width() == 0 || source.height() == 0 {
         bail!("The source image is empty");
     }
-
     let bounds = normalized_crop(source, settings)?;
-    let mut image =
+    Ok(
         image::imageops::crop_imm(source, bounds.x, bounds.y, bounds.width, bounds.height)
-            .to_image();
-
-    if settings.padding < 0 {
-        let inset = settings.padding.unsigned_abs();
-        if inset.saturating_mul(2) >= image.width() || inset.saturating_mul(2) >= image.height() {
-            bail!("Negative padding removes the entire image");
-        }
-        image = image::imageops::crop_imm(
-            &image,
-            inset,
-            inset,
-            image.width() - inset * 2,
-            image.height() - inset * 2,
-        )
-        .to_image();
-    } else if settings.padding > 0 {
-        let pad = settings.padding as u32;
-        let width = image
-            .width()
-            .checked_add(pad.saturating_mul(2))
-            .context("Padded image is too large")?;
-        let height = image
-            .height()
-            .checked_add(pad.saturating_mul(2))
-            .context("Padded image is too large")?;
-        validate_dimensions(width, height)?;
-        let mut padded = RgbaImage::from_pixel(width, height, Rgba(settings.background));
-        image::imageops::overlay(&mut padded, &image, i64::from(pad), i64::from(pad));
-        image = padded;
-    }
-
-    Ok(image)
+            .to_image(),
+    )
 }
 
-/// Applies crop, signed padding, and output sizing to a new buffer. The source is never modified.
+/// Export path: resizes the full source to the target resolution, then crops the
+/// mapped region — in that order. The source is never modified.
 pub fn process_image(source: &RgbaImage, settings: &Settings) -> Result<RgbaImage> {
-    let mut image = compose_image(source, settings)?;
-    let (width, height) = target_dimensions(image.dimensions(), settings);
-    validate_dimensions(width, height)?;
-    if (width, height) != image.dimensions() {
-        image =
-            image::imageops::resize(&image, width, height, image::imageops::FilterType::Lanczos3);
-    }
-    Ok(image)
+    let layout = layout(source, settings)?;
+    // 1. Resize the whole source to the requested output resolution.
+    let image = if layout.resized != source.dimensions() {
+        image::imageops::resize(
+            source,
+            layout.resized.0,
+            layout.resized.1,
+            image::imageops::FilterType::Lanczos3,
+        )
+    } else {
+        source.clone()
+    };
+    // 2. Crop the region mapped into the resized image.
+    let crop = layout.crop;
+    Ok(image::imageops::crop_imm(&image, crop.x, crop.y, crop.width, crop.height).to_image())
 }
 
-/// Maps a composed buffer's size through the settings' resolution mode.
+/// Maps a size through the settings' resolution mode.
 fn target_dimensions(size: (u32, u32), settings: &Settings) -> (u32, u32) {
     let (width, height) = size;
     match settings.resolution {
@@ -75,33 +98,12 @@ fn target_dimensions(size: (u32, u32), settings: &Settings) -> (u32, u32) {
     }
 }
 
-/// Computes final dimensions without allocating or resampling pixels, for live status display.
+/// Computes final dimensions without allocating or resampling pixels, for live status
+/// display. Mirrors `process_image` exactly so the status bar never lies.
 pub fn output_dimensions(source: &RgbaImage, settings: &Settings) -> Result<(u32, u32)> {
-    if source.width() == 0 || source.height() == 0 {
-        bail!("The source image is empty");
-    }
-    let bounds = normalized_crop(source, settings)?;
-    let (mut width, mut height) = (bounds.width, bounds.height);
-    if settings.padding < 0 {
-        let inset = settings.padding.unsigned_abs();
-        if inset.saturating_mul(2) >= width || inset.saturating_mul(2) >= height {
-            bail!("Negative padding removes the entire image");
-        }
-        width -= inset * 2;
-        height -= inset * 2;
-    } else {
-        let pad = settings.padding as u32;
-        width = width
-            .checked_add(pad.saturating_mul(2))
-            .context("Padded image is too large")?;
-        validate_dimensions(width, height)?;
-        height = height
-            .checked_add(pad.saturating_mul(2))
-            .context("Padded image is too large")?;
-    }
-    let dimensions = target_dimensions((width, height), settings);
-    validate_dimensions(dimensions.0, dimensions.1)?;
-    Ok(dimensions)
+    let layout = layout(source, settings)?;
+    validate_dimensions(layout.crop.width, layout.crop.height)?;
+    Ok((layout.crop.width, layout.crop.height))
 }
 
 fn normalized_crop(source: &RgbaImage, settings: &Settings) -> Result<CropRect> {
@@ -187,9 +189,10 @@ fn flatten(image: &RgbaImage, background: [u8; 4]) -> image::RgbImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgba;
 
     #[test]
-    fn crop_and_positive_padding_are_non_destructive() {
+    fn crop_is_non_destructive() {
         let source = RgbaImage::from_pixel(8, 6, Rgba([20, 30, 40, 255]));
         let settings = Settings {
             crop: Some(CropRect {
@@ -198,28 +201,13 @@ mod tests {
                 width: 4,
                 height: 3,
             }),
-            padding: 2,
-            background: [1, 2, 3, 255],
             ..Settings::default()
         };
         let result = process_image(&source, &settings).unwrap();
-        assert_eq!(result.dimensions(), (8, 7));
-        assert_eq!(result.get_pixel(0, 0).0, [1, 2, 3, 255]);
+        // The crop cuts the requested region out of the full source...
+        assert_eq!(result.dimensions(), (4, 3));
+        // ...while the in-memory source stays untouched.
         assert_eq!(source.dimensions(), (8, 6));
-    }
-
-    #[test]
-    fn negative_padding_crops_inward() {
-        let source = RgbaImage::from_pixel(10, 8, Rgba([0, 0, 0, 255]));
-        let result = process_image(
-            &source,
-            &Settings {
-                padding: -2,
-                ..Settings::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(result.dimensions(), (6, 4));
     }
 
     #[test]
@@ -251,7 +239,6 @@ mod tests {
                 width: 10,
                 height: 8,
             }),
-            padding: 3,
             resolution: ResolutionMode::Scale { factor: 2.0 },
             ..Settings::default()
         };
@@ -259,5 +246,69 @@ mod tests {
             output_dimensions(&source, &settings).unwrap(),
             process_image(&source, &settings).unwrap().dimensions()
         );
+    }
+
+    #[test]
+    fn scale_factor_maps_the_crop_proportionally() {
+        let source = RgbaImage::from_pixel(100, 100, Rgba([0, 0, 0, 255]));
+        let settings = Settings {
+            crop: Some(CropRect {
+                x: 10,
+                y: 10,
+                width: 40,
+                height: 40,
+            }),
+            resolution: ResolutionMode::Scale { factor: 2.0 },
+            ..Settings::default()
+        };
+        // Resize to 200×200, then the crop maps to (20, 20, 80, 80).
+        let result = process_image(&source, &settings).unwrap();
+        assert_eq!(result.dimensions(), (80, 80));
+        assert_eq!(output_dimensions(&source, &settings).unwrap(), (80, 80));
+    }
+
+    #[test]
+    fn preset_resize_happens_before_crop() {
+        let source = RgbaImage::from_pixel(100, 100, Rgba([0, 0, 0, 255]));
+        let settings = Settings {
+            crop: Some(CropRect {
+                x: 25,
+                y: 25,
+                width: 50,
+                height: 50,
+            }),
+            resolution: ResolutionMode::Preset {
+                width: 200,
+                height: 200,
+            },
+            ..Settings::default()
+        };
+        // The preset describes the full image (200×200); the crop then cuts the
+        // mapped (50, 50, 100, 100) region out of it, so the output is 100×100.
+        let result = process_image(&source, &settings).unwrap();
+        assert_eq!(result.dimensions(), (100, 100));
+        assert_eq!(output_dimensions(&source, &settings).unwrap(), (100, 100));
+    }
+
+    #[test]
+    fn manual_size_describes_the_full_image_before_crop() {
+        let source = RgbaImage::from_pixel(80, 60, Rgba([0, 0, 0, 255]));
+        let settings = Settings {
+            crop: Some(CropRect {
+                x: 20,
+                y: 15,
+                width: 40,
+                height: 30,
+            }),
+            resolution: ResolutionMode::Manual {
+                width: 160,
+                height: 120,
+            },
+            ..Settings::default()
+        };
+        // Resize 80×60 → 160×120 (2× both axes); the crop maps to (40, 30, 80, 60).
+        let result = process_image(&source, &settings).unwrap();
+        assert_eq!(result.dimensions(), (80, 60));
+        assert_eq!(output_dimensions(&source, &settings).unwrap(), (80, 60));
     }
 }

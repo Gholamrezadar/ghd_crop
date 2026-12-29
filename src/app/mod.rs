@@ -1,7 +1,11 @@
 mod canvas;
 mod dialogs;
 mod style;
+mod theme;
 mod toolbar;
+
+// Re-export the palette so sibling modules keep reaching colors through `super::*`.
+pub use theme::*;
 
 use crate::core::{
     compose_image, export_image, load_settings, output_dimensions, process_image, save_settings,
@@ -13,22 +17,14 @@ use image::RgbaImage;
 use std::time::Instant;
 use toolbar::ToolbarIcons;
 
-const APP_BG: Color32 = Color32::from_rgb(18, 20, 24);
-const PANEL_BG: Color32 = Color32::from_rgb(27, 30, 36);
-const PANEL_HI: Color32 = Color32::from_rgb(38, 42, 50);
-const EDGE: Color32 = Color32::from_rgb(54, 59, 69);
-const TEXT: Color32 = Color32::from_rgb(231, 234, 240);
-const MUTED: Color32 = Color32::from_rgb(143, 151, 165);
-const ACCENT: Color32 = Color32::from_rgb(110, 167, 255);
-
-/// The settings that change the preview's pixels: crop, padding, and background color.
+/// The settings that change the preview's pixels: crop and background color.
 /// Resolution and format edits only change how the cached preview is displayed, so they
 /// never force an expensive re-composite — the preview texture is simply stretched.
-type PreviewKey = (Option<CropRect>, i32, [u8; 4]);
+type PreviewKey = (Option<CropRect>, [u8; 4]);
 
 /// Returns the structural part of `settings` that the cached preview buffer must reflect.
 fn preview_key(settings: &Settings) -> PreviewKey {
-    (settings.crop, settings.padding, settings.background)
+    (settings.crop, settings.background)
 }
 
 pub struct GhdCropApp {
@@ -164,8 +160,8 @@ impl GhdCropApp {
         }
     }
 
-    /// Caches a composed preview at natural resolution, re-compositing only when crop, padding,
-    /// or background change. Resolution edits stretch the cached texture instead of re-sampling.
+    /// Caches a composed preview at natural resolution, re-compositing only when crop or
+    /// background change. Resolution edits stretch the cached texture instead of re-sampling.
     fn refresh_preview(&mut self, ctx: &egui::Context) {
         let Some(source) = self.source.as_ref() else {
             self.preview = None;
@@ -251,7 +247,7 @@ impl GhdCropApp {
             Ok(()) => match save_settings(&self.settings) {
                 Ok(()) => self.toast(format!("Saved {} × {}", output.width(), output.height())),
                 Err(error) => {
-                    self.toast(format!("Saved image, but settings could not be remembered"));
+                    self.toast("Saved image, but settings could not be remembered".into());
                     self.error = Some(error.to_string());
                 }
             },

@@ -16,7 +16,7 @@ use std::{fs, path::PathBuf};
 const ICON_TEXTURE_SIZE: u32 = 64;
 
 /// The toolbar icons, matching the fields of `ToolbarIcons`.
-const ICONS: [&str; 6] = ["new", "paste", "save", "settings", "crop", "reset"];
+const ICONS: [&str; 7] = ["new", "paste", "save", "settings", "crop", "reset", "link"];
 
 fn main() {
     // Only re-run this script when an SVG source actually changes.
@@ -24,16 +24,18 @@ fn main() {
 
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let icons_dir = manifest_dir.join("assets").join("icons");
-    let out_icons = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set by Cargo"))
-        .join("icons");
+    let out_icons =
+        PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set by Cargo")).join("icons");
     fs::create_dir_all(&out_icons).expect("could not create OUT_DIR/icons");
 
     for name in ICONS {
         let svg_path = icons_dir.join(format!("{name}.svg"));
-        let svg = fs::read_to_string(&svg_path)
-            .unwrap_or_else(|error| panic!("could not read icon source {}\n{error}", svg_path.display()));
-        let png = rasterize_icon(&svg)
-            .unwrap_or_else(|error| panic!("could not rasterize icon {}\n{error}", svg_path.display()));
+        let svg = fs::read_to_string(&svg_path).unwrap_or_else(|error| {
+            panic!("could not read icon source {}\n{error}", svg_path.display())
+        });
+        let png = rasterize_icon(&svg).unwrap_or_else(|error| {
+            panic!("could not rasterize icon {}\n{error}", svg_path.display())
+        });
         let png_path = out_icons.join(format!("{name}.png"));
         fs::write(&png_path, png)
             .unwrap_or_else(|error| panic!("could not write {}\n{error}", png_path.display()));

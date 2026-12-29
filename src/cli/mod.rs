@@ -26,9 +26,6 @@ pub struct Args {
     /// JPEG quality from 1 to 100
     #[arg(long)]
     quality: Option<u8>,
-    /// Uniform padding in pixels. Negative values crop inward
-    #[arg(long)]
-    padding: Option<i32>,
     /// Scale output width and height (for example, 0.5 or 2)
     #[arg(long)]
     scale: Option<f32>,
@@ -90,9 +87,6 @@ pub fn run(args: Args) -> Result<()> {
     }
     if let Some(quality) = args.quality {
         settings.jpeg_quality = quality.clamp(1, 100);
-    }
-    if let Some(padding) = args.padding {
-        settings.padding = padding;
     }
     if let Some(scale) = args.scale {
         settings.resolution = ResolutionMode::Scale { factor: scale };

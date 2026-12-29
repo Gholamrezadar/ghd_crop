@@ -3,10 +3,6 @@ use std::time::Duration;
 
 const MODAL_TEXT_SIZE: f32 = 12.5;
 const MODAL_CONTROL_HEIGHT: f32 = 28.0;
-const MODAL_FIELD_BG: Color32 = Color32::from_rgb(22, 25, 31);
-const MODAL_DANGER: Color32 = Color32::from_rgb(170, 62, 72);
-const MODAL_DANGER_HOVER: Color32 = Color32::from_rgb(196, 78, 88);
-const MODAL_DANGER_ACTIVE: Color32 = Color32::from_rgb(144, 52, 60);
 
 impl GhdCropApp {
     /// Shows format, quality, resolution mode, presets, and manual dimensions.
@@ -24,7 +20,7 @@ impl GhdCropApp {
         .default_pos(modal_default_pos(ctx))
         .pivot(egui::Align2::CENTER_CENTER)
         .open(&mut open)
-        .frame(modal_frame(ctx))
+        .frame(modal_frame(ctx, 18))
         .collapsible(false)
         .resizable(false)
         .default_width(340.0)
@@ -163,7 +159,7 @@ impl GhdCropApp {
                 ui.add_space(4.0);
                 // Quiet notice explaining the ICO dimension limit.
                 egui::Frame::new()
-                    .fill(MODAL_FIELD_BG)
+                    .fill(FIELD_BG)
                     .stroke(Stroke::new(1.0, EDGE))
                     .corner_radius(7)
                     .inner_margin(egui::Margin::symmetric(10, 8))
@@ -207,21 +203,25 @@ impl GhdCropApp {
         .default_pos(modal_default_pos(ctx))
         .pivot(egui::Align2::CENTER_CENTER)
         .open(&mut open)
-        .frame(modal_frame(ctx))
+        // Compact frame: tighter inner margin than the full-sized modals.
+        .frame(modal_frame(ctx, 12))
         .collapsible(false)
         .resizable(false)
-        .default_width(300.0)
+        .default_width(276.0)
         .show(ctx, |ui| {
-            prepare_modal(ui, 264.0);
+            // Compact layout: short message and tight spacing keep the dialog small.
+            ui.set_width(252.0);
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+            ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
 
-            // Explanation of what the reset touches, wrapped across a comfortable measure.
+            // Explanation of what the reset touches, in one compact block.
             ui.label(
                 egui::RichText::new(
-                    "This resets export format, dimensions, crop, padding, and background color.",
+                    "Resets export format, dimensions, crop, and background color.",
                 )
-                .color(TEXT),
+                .size(11.5)
+                .color(MUTED),
             );
-            ui.add_space(12.0);
 
             // Footer actions: cancel on the left, destructive confirmation on the right.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -254,7 +254,7 @@ impl GhdCropApp {
         .default_pos(modal_default_pos(ctx))
         .pivot(egui::Align2::CENTER_CENTER)
         .open(&mut open)
-        .frame(modal_frame(ctx))
+        .frame(modal_frame(ctx, 18))
         .collapsible(false)
         .resizable(false)
         .default_width(340.0)
@@ -306,7 +306,7 @@ impl GhdCropApp {
         self.show_help = open && !done && !ctx.input(|input| input.key_pressed(egui::Key::Escape));
     }
 
-    /// Edits padding color and copies supported CSS and hex representations.
+    /// Edits the background color and copies supported CSS and hex representations.
     pub(super) fn color_window(&mut self, ctx: &egui::Context) {
         if !self.show_color_picker {
             return;
@@ -325,7 +325,7 @@ impl GhdCropApp {
         .default_pos(modal_default_pos(ctx))
         .pivot(egui::Align2::CENTER_CENTER)
         .open(&mut open)
-        .frame(modal_frame(ctx))
+        .frame(modal_frame(ctx, 18))
         .collapsible(false)
         .resizable(false)
         .default_width(320.0)
@@ -414,11 +414,11 @@ impl GhdCropApp {
                 let row = ui
                     .scope(|ui| {
                         let widgets = &mut ui.style_mut().visuals.widgets;
-                        widgets.inactive.weak_bg_fill = MODAL_FIELD_BG;
+                        widgets.inactive.weak_bg_fill = FIELD_BG;
                         widgets.inactive.bg_stroke = Stroke::new(1.0, EDGE);
                         widgets.hovered.weak_bg_fill = PANEL_HI;
-                        widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(78, 84, 96));
-                        widgets.active.weak_bg_fill = Color32::from_rgb(46, 58, 76);
+                        widgets.hovered.bg_stroke = Stroke::new(1.0, HOVER_STROKE);
+                        widgets.active.weak_bg_fill = WIDGET_ACTIVE;
                         widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
                         widgets.hovered.fg_stroke = Stroke::new(1.0, Color32::WHITE);
                         ui.add(
@@ -464,8 +464,8 @@ impl GhdCropApp {
                 .anchor(egui::Align2::CENTER_TOP, Vec2::new(0.0, 68.0))
                 .show(ctx, |ui| {
                     egui::Frame::new()
-                        .fill(Color32::from_rgb(94, 42, 48))
-                        .stroke(Stroke::new(1.0, Color32::from_rgb(181, 80, 87)))
+                        .fill(ERROR_BG)
+                        .stroke(Stroke::new(1.0, ERROR_STROKE))
                         .corner_radius(8)
                         .inner_margin(egui::Margin::symmetric(14, 10))
                         .show(ui, |ui| {
@@ -483,7 +483,7 @@ impl GhdCropApp {
                     .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -42.0))
                     .show(ctx, |ui| {
                         egui::Frame::new()
-                            .fill(Color32::from_rgb(35, 47, 59))
+                            .fill(TOAST_BG)
                             .stroke(Stroke::new(1.0, EDGE))
                             .corner_radius(8)
                             .inner_margin(egui::Margin::symmetric(14, 9))
@@ -504,13 +504,13 @@ fn modal_default_pos(ctx: &egui::Context) -> Pos2 {
     ctx.screen_rect().center() + Vec2::new(0.0, -36.0)
 }
 
-/// Builds the shared rounded, softly shadowed modal frame.
-fn modal_frame(ctx: &egui::Context) -> egui::Frame {
+/// Builds the shared rounded, softly shadowed modal frame with the given inner margin.
+fn modal_frame(ctx: &egui::Context, inner_margin: i8) -> egui::Frame {
     egui::Frame::window(&ctx.style())
         .fill(PANEL_BG)
         .stroke(Stroke::new(1.0, EDGE))
         .corner_radius(12)
-        .inner_margin(egui::Margin::same(18))
+        .inner_margin(egui::Margin::same(inner_margin))
         .shadow(egui::epaint::Shadow {
             offset: [0, 10],
             blur: 30,
@@ -544,17 +544,8 @@ fn shortcut_grid(ui: &mut egui::Ui, id: &str, shortcuts: &[(&str, &str)]) {
         .spacing(Vec2::new(16.0, 6.0))
         .show(ui, |ui| {
             for (key, description) in shortcuts {
-                ui.label(
-                    egui::RichText::new(*key)
-                        .strong()
-                        .size(11.5)
-                        .color(ACCENT),
-                );
-                ui.label(
-                    egui::RichText::new(*description)
-                        .size(11.5)
-                        .color(TEXT),
-                );
+                ui.label(egui::RichText::new(*key).strong().size(11.5).color(ACCENT));
+                ui.label(egui::RichText::new(*description).size(11.5).color(TEXT));
                 ui.end_row();
             }
         });
@@ -597,10 +588,10 @@ fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     styled_button(
         ui,
         label,
-        Color32::from_rgb(13, 19, 30),
+        ON_ACCENT,
         ACCENT,
-        Color32::from_rgb(139, 187, 255),
-        Color32::from_rgb(86, 145, 235),
+        ACCENT_HOVER,
+        ACCENT_ACTIVE,
         Stroke::NONE,
         Vec2::new(88.0, 30.0),
     )
@@ -613,10 +604,10 @@ fn secondary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         label,
         TEXT,
         PANEL_HI,
-        Color32::from_rgb(51, 57, 67),
-        Color32::from_rgb(62, 78, 98),
+        WIDGET_HOVER,
+        WIDGET_ACTIVE,
         Stroke::new(1.0, EDGE),
-        Vec2::new(104.0, 30.0),
+        Vec2::new(96.0, 26.0),
     )
 }
 
@@ -627,8 +618,8 @@ fn secondary_fixed_button(ui: &mut egui::Ui, label: &str, width: f32) -> egui::R
         label,
         TEXT,
         PANEL_HI,
-        Color32::from_rgb(51, 57, 67),
-        Color32::from_rgb(62, 78, 98),
+        WIDGET_HOVER,
+        WIDGET_ACTIVE,
         Stroke::new(1.0, EDGE),
         Vec2::new(width, MODAL_CONTROL_HEIGHT),
     )
@@ -639,19 +630,19 @@ fn danger_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     styled_button(
         ui,
         label,
-        Color32::from_rgb(255, 242, 243),
-        MODAL_DANGER,
-        MODAL_DANGER_HOVER,
-        MODAL_DANGER_ACTIVE,
-        Stroke::new(1.0, Color32::from_rgb(205, 100, 108)),
-        Vec2::new(136.0, 30.0),
+        DANGER_TEXT,
+        DANGER,
+        DANGER_HOVER,
+        DANGER_ACTIVE,
+        Stroke::new(1.0, DANGER_STROKE),
+        Vec2::new(124.0, 26.0),
     )
 }
 
 /// Compact preset chip; the active preset is highlighted with the accent border.
 fn chip_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
     let (fill, stroke) = if active {
-        (Color32::from_rgb(40, 54, 76), Stroke::new(1.0, ACCENT))
+        (WIDGET_ACTIVE, Stroke::new(1.0, ACCENT))
     } else {
         (PANEL_HI, Stroke::new(1.0, EDGE))
     };
@@ -660,8 +651,8 @@ fn chip_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::Response {
         label,
         TEXT,
         fill,
-        Color32::from_rgb(51, 57, 67),
-        Color32::from_rgb(62, 78, 98),
+        WIDGET_HOVER,
+        WIDGET_ACTIVE,
         stroke,
         Vec2::new(38.0, 26.0),
     )

@@ -81,9 +81,12 @@ pub struct Settings {
     pub format: OutputFormat,
     pub jpeg_quality: u8,
     pub resolution: ResolutionMode,
-    pub padding: i32,
     pub background: [u8; 4],
     pub crop: Option<CropRect>,
+    /// When true, editing one crop-margin input moves all four sides together:
+    /// dragging shifts every side by the same delta, typing sets every side to
+    /// the entered value. The margins in `crop` remain the single source of truth.
+    pub crop_link: bool,
 }
 
 impl Default for Settings {
@@ -92,9 +95,9 @@ impl Default for Settings {
             format: OutputFormat::Png,
             jpeg_quality: 92,
             resolution: ResolutionMode::Original,
-            padding: 0,
             background: [0, 0, 0, 255],
             crop: None,
+            crop_link: false,
         }
     }
 }
@@ -102,7 +105,6 @@ impl Default for Settings {
 impl Settings {
     pub fn sanitized(mut self) -> Self {
         self.jpeg_quality = self.jpeg_quality.clamp(1, 100);
-        self.padding = self.padding.clamp(-8192, 8192);
         self.resolution = match self.resolution {
             ResolutionMode::Scale { factor } if factor.is_finite() => ResolutionMode::Scale {
                 factor: factor.clamp(0.01, 16.0),

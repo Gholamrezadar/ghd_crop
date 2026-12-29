@@ -188,7 +188,7 @@ impl GhdCropApp {
                         egui::Align2::CENTER_CENTER,
                         "Ctrl+V  ·  clipboard image",
                         egui::FontId::proportional(13.0),
-                        Color32::from_rgb(91, 100, 114),
+                        FAINT,
                     );
                 }
 
@@ -233,11 +233,11 @@ impl GhdCropApp {
     pub(super) fn status_bar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::bottom("status")
             .exact_height(26.0)
+            // No stroke: the bar is separated from the canvas by its fill alone.
             .frame(
                 egui::Frame::new()
                     .fill(PANEL_BG)
-                    .inner_margin(egui::Margin::symmetric(12, 3))
-                    .stroke(Stroke::new(1.0, EDGE)),
+                    .inner_margin(egui::Margin::symmetric(12, 3)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
@@ -253,9 +253,11 @@ impl GhdCropApp {
                         ui.label(
                             // Plain ASCII modifier names: the bundled fonts lack the
                             // ⇧/⌥ glyphs (they would render as tofu boxes).
-                            egui::RichText::new("0: fit | Shift/Alt + scroll: pan | Space: fullscreen")
-                                .size(9.5)
-                                .color(Color32::from_rgb(105, 114, 128)),
+                            egui::RichText::new(
+                                "0: fit | Shift/Alt + scroll: pan | Space: fullscreen",
+                            )
+                            .size(9.5)
+                            .color(FAINT),
                         );
                         if let Some([r, g, b, _]) = self.hover_color {
                             ui.label(
@@ -280,10 +282,9 @@ impl GhdCropApp {
     }
 }
 
-/// Paints a subtle transparency checkerboard behind the image preview.
 /// Paints a subdued transparency checkerboard behind the image.
 fn draw_checkerboard(painter: &egui::Painter, rect: Rect) {
-    painter.rect_filled(rect, 0.0, Color32::from_rgb(22, 24, 28));
+    painter.rect_filled(rect, 0.0, CHECKER_BASE);
     let tile = 20.0;
     let start_x = (rect.min.x / tile).floor() as i32;
     let start_y = (rect.min.y / tile).floor() as i32;
@@ -295,7 +296,7 @@ fn draw_checkerboard(painter: &egui::Painter, rect: Rect) {
                     Vec2::splat(tile),
                 )
                 .intersect(rect);
-                painter.rect_filled(cell, 0.0, Color32::from_rgb(26, 28, 33));
+                painter.rect_filled(cell, 0.0, CHECKER_TILE);
             }
         }
     }
@@ -415,17 +416,16 @@ fn draw_crop_overlay(painter: &egui::Painter, image: Rect, crop: Rect) {
         0.0,
         shade,
     );
-    // Lines stay translucent, while the grip bars use an opaque soft charcoal gray.
-    let line_color = Color32::from_rgba_unmultiplied(84, 88, 96, 178);
-    let handle_color = Color32::from_rgb(84, 88, 96);
+    // Lines stay translucent, while the grips use a lighter opaque gray so the
+    // interactive handles clearly stand out from the outline.
     painter.rect_stroke(
         crop,
         0.0,
-        Stroke::new(1.5, line_color),
+        Stroke::new(1.5, CROP_LINE),
         egui::StrokeKind::Inside,
     );
     // Rule-of-thirds guides stay subtle so the screenshot remains the focal point.
-    let guide = Stroke::new(1.0, Color32::from_rgba_unmultiplied(84, 88, 96, 77));
+    let guide = Stroke::new(1.0, CROP_GUIDE);
     for fraction in [1.0 / 3.0, 2.0 / 3.0] {
         let x = crop.left() + crop.width() * fraction;
         let y = crop.top() + crop.height() * fraction;
@@ -438,8 +438,12 @@ fn draw_crop_overlay(painter: &egui::Painter, image: Rect, crop: Rect) {
             guide,
         );
     }
-    // Corner grips are bold black L chevrons; edge grips are narrow Photoshop-like tabs.
-    let grip_stroke = Stroke::new(5.0, handle_color);
+    // Corner grips are bold L chevrons; edge grips are narrow Photoshop-like tabs.
+    let grip_stroke = Stroke::new(5.0, CROP_GRIP);
+    let arm = 17.0;
+    // Half the stroke width: each arm is extended back past the corner by this much so
+    // the two bars overlap into a solid L instead of leaving a gap at the outer corner.
+    let half = grip_stroke.width / 2.0;
     for (handle, corner) in [
         (CropHandle::TopLeft, crop.left_top()),
         (CropHandle::TopRight, crop.right_top()),
@@ -452,8 +456,22 @@ fn draw_crop_overlay(painter: &egui::Painter, image: Rect, crop: Rect) {
             CropHandle::BottomLeft => (1.0, -1.0),
             _ => (-1.0, -1.0),
         };
-        painter.line_segment([corner, corner + Vec2::new(sx * 17.0, 0.0)], grip_stroke);
-        painter.line_segment([corner, corner + Vec2::new(0.0, sy * 17.0)], grip_stroke);
+        // Horizontal arm: starts half a stroke-width before the corner, runs along the edge.
+        painter.line_segment(
+            [
+                corner - Vec2::new(sx * half, 0.0),
+                corner + Vec2::new(sx * arm, 0.0),
+            ],
+            grip_stroke,
+        );
+        // Vertical arm: same treatment so the corner square is fully filled.
+        painter.line_segment(
+            [
+                corner - Vec2::new(0.0, sy * half),
+                corner + Vec2::new(0.0, sy * arm),
+            ],
+            grip_stroke,
+        );
     }
     for (handle, center, size) in [
         (
@@ -479,7 +497,7 @@ fn draw_crop_overlay(painter: &egui::Painter, image: Rect, crop: Rect) {
     ] {
         let _ = handle;
         let tab = Rect::from_center_size(center, size);
-        painter.rect_filled(tab, 1.5, handle_color);
+        painter.rect_filled(tab, 1.5, CROP_GRIP);
     }
 }
 

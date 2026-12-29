@@ -7,6 +7,7 @@ pub(super) enum ToolbarIcon {
     Save,
     Settings,
     Crop,
+    Link,
     Reset,
 }
 
@@ -22,6 +23,7 @@ pub(super) struct ToolbarIcons {
     settings: Option<egui::TextureHandle>,
     crop: Option<egui::TextureHandle>,
     reset: Option<egui::TextureHandle>,
+    link: Option<egui::TextureHandle>,
 }
 
 impl ToolbarIcons {
@@ -29,20 +31,41 @@ impl ToolbarIcons {
     /// sources in `assets/icons`) into tintable white textures.
     pub(super) fn load(ctx: &egui::Context) -> Self {
         Self {
-            new: load_icon(ctx, "new", include_bytes!(concat!(env!("OUT_DIR"), "/icons/new.png"))),
+            new: load_icon(
+                ctx,
+                "new",
+                include_bytes!(concat!(env!("OUT_DIR"), "/icons/new.png")),
+            ),
             paste: load_icon(
                 ctx,
                 "paste",
                 include_bytes!(concat!(env!("OUT_DIR"), "/icons/paste.png")),
             ),
-            save: load_icon(ctx, "save", include_bytes!(concat!(env!("OUT_DIR"), "/icons/save.png"))),
+            save: load_icon(
+                ctx,
+                "save",
+                include_bytes!(concat!(env!("OUT_DIR"), "/icons/save.png")),
+            ),
             settings: load_icon(
                 ctx,
                 "settings",
                 include_bytes!(concat!(env!("OUT_DIR"), "/icons/settings.png")),
             ),
-            crop: load_icon(ctx, "crop", include_bytes!(concat!(env!("OUT_DIR"), "/icons/crop.png"))),
-            reset: load_icon(ctx, "reset", include_bytes!(concat!(env!("OUT_DIR"), "/icons/reset.png"))),
+            crop: load_icon(
+                ctx,
+                "crop",
+                include_bytes!(concat!(env!("OUT_DIR"), "/icons/crop.png")),
+            ),
+            reset: load_icon(
+                ctx,
+                "reset",
+                include_bytes!(concat!(env!("OUT_DIR"), "/icons/reset.png")),
+            ),
+            link: load_icon(
+                ctx,
+                "link",
+                include_bytes!(concat!(env!("OUT_DIR"), "/icons/link.png")),
+            ),
         }
     }
 
@@ -54,6 +77,7 @@ impl ToolbarIcons {
             ToolbarIcon::Save => self.save.as_ref(),
             ToolbarIcon::Settings => self.settings.as_ref(),
             ToolbarIcon::Crop => self.crop.as_ref(),
+            ToolbarIcon::Link => self.link.as_ref(),
             ToolbarIcon::Reset => self.reset.as_ref(),
         }
     }
@@ -64,11 +88,11 @@ impl GhdCropApp {
     pub(super) fn toolbar(&mut self, ctx: &egui::Context) {
         egui::TopBottomPanel::top("toolbar")
             .exact_height(40.0)
+            // No stroke: the toolbar is separated from the canvas by its fill alone.
             .frame(
                 egui::Frame::new()
                     .fill(PANEL_BG)
-                    .inner_margin(egui::Margin::symmetric(10, 4))
-                    .stroke(Stroke::new(1.0, EDGE)),
+                    .inner_margin(egui::Margin::symmetric(10, 4)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
@@ -115,25 +139,135 @@ impl GhdCropApp {
                         self.show_settings = true;
                     }
                     ui.add_space(4.0);
-                    ui.label(egui::RichText::new("Padding").size(10.5).color(MUTED));
-                    let padding = ui.add(
-                        egui::DragValue::new(&mut self.settings.padding)
-                            .range(-8192..=8192)
-                            .suffix(" px")
-                            .speed(1),
-                    );
-                    padding.on_hover_text("Positive adds a border; negative crops inward");
-                    if toolbar_button(
+                    let crop_clicked = toolbar_button(
                         ui,
                         &self.icons,
                         ToolbarIcon::Crop,
                         "Crop · double-click to finish",
                         "",
                     )
+                    .clicked();
+                    if crop_clicked && self.source.is_some() {
+                        self.set_crop_mode(!self.crop_mode, ctx);
+                    }
+                    // Crop margin controls: pixels trimmed from each source edge. The four
+                    // inputs read and write the same `settings.crop` the canvas handles use,
+                    // so typing here and dragging on the canvas always stay in sync. The link
+                    // toggle decides whether editing one side moves all four together (drag =
+                    // shift every side by the same delta, type = set every side to the entered
+                    // value) or only that side; the canvas itself stays free-form either way.
+                    ui.add_space(6.0);
+                    let has_image = self.source.is_some();
+                    let (src_w, src_h) = self
+                        .source
+                        .as_ref()
+                        .map(|img| (img.width(), img.height()))
+                        .unwrap_or((0, 0));
+                    let crop = self.settings.crop.unwrap_or(CropRect {
+                        x: 0,
+                        y: 0,
+                        width: src_w.max(1),
+                        height: src_h.max(1),
+                    });
+                    // [left, right, top, bottom] margins derived from the crop rectangle.
+                    let mut margins = [
+                        crop.x as i32,
+                        src_w.saturating_sub(crop.x + crop.width) as i32,
+                        crop.y as i32,
+                        src_h.saturating_sub(crop.y + crop.height) as i32,
+                    ];
+                    if !has_image {
+                        margins = [0, 0, 0, 0];
+                    }
+                    // Largest margin each side may take while keeping ≥1px of crop.
+                    let max_lr = src_w.saturating_sub(1) as i32;
+                    let max_tb = src_h.saturating_sub(1) as i32;
+                    let linked = self.settings.crop_link;
+                    // When linked, each input spans the full axis so the propagation in
+                    // `apply_linked_edit` (not the widget) enforces the crop limits;
+                    // otherwise each side is bounded by its opposite margin.
+                    let (range_l, range_r, range_t, range_b) = if linked {
+                        (0..=max_lr, 0..=max_lr, 0..=max_tb, 0..=max_tb)
+                    } else {
+                        (
+                            0..=(max_lr - margins[1].max(0)).max(0),
+                            0..=(max_lr - margins[0].max(0)).max(0),
+                            0..=(max_tb - margins[3].max(0)).max(0),
+                            0..=(max_tb - margins[2].max(0)).max(0),
+                        )
+                    };
+                    let edit_l = crop_margin_input(
+                        ui,
+                        "L",
+                        &mut margins[0],
+                        range_l,
+                        has_image,
+                        "Pixels cropped from the left edge",
+                    );
+                    let edit_r = crop_margin_input(
+                        ui,
+                        "R",
+                        &mut margins[1],
+                        range_r,
+                        has_image,
+                        "Pixels cropped from the right edge",
+                    );
+                    let edit_t = crop_margin_input(
+                        ui,
+                        "T",
+                        &mut margins[2],
+                        range_t,
+                        has_image,
+                        "Pixels cropped from the top edge",
+                    );
+                    let edit_b = crop_margin_input(
+                        ui,
+                        "B",
+                        &mut margins[3],
+                        range_b,
+                        has_image,
+                        "Pixels cropped from the bottom edge",
+                    );
+                    // Link toggle: sits to the right of the four margin inputs; accent-tinted
+                    // while the four sides move together.
+                    ui.add_space(4.0);
+                    let link_label = if linked {
+                        "Unlink crop margins — edit each side separately"
+                    } else {
+                        "Link crop margins — edit all four sides together"
+                    };
+                    if toolbar_button_state(
+                        ui,
+                        &self.icons,
+                        ToolbarIcon::Link,
+                        link_label,
+                        "",
+                        linked,
+                    )
                     .clicked()
                     {
-                        if self.source.is_some() {
-                            self.set_crop_mode(!self.crop_mode, ctx);
+                        self.settings.crop_link = !self.settings.crop_link;
+                    }
+                    let edits = [edit_l, edit_r, edit_t, edit_b];
+                    if has_image {
+                        if linked {
+                            apply_linked_edit(&mut margins, &edits, max_lr, max_tb);
+                        }
+                        if edits.iter().any(|edit| *edit != MarginEdit::None) {
+                            self.settings.crop = Some(CropRect {
+                                x: margins[0].max(0) as u32,
+                                y: margins[2].max(0) as u32,
+                                width: src_w
+                                    .saturating_sub(
+                                        margins[0].max(0) as u32 + margins[1].max(0) as u32,
+                                    )
+                                    .max(1),
+                                height: src_h
+                                    .saturating_sub(
+                                        margins[2].max(0) as u32 + margins[3].max(0) as u32,
+                                    )
+                                    .max(1),
+                            });
                         }
                     }
                     let color = self.settings.background;
@@ -143,7 +277,7 @@ impl GhdCropApp {
                                 color[0], color[1], color[2], color[3],
                             ))
                             .min_size(Vec2::splat(24.0))
-                            .stroke(Stroke::new(1.0, Color32::from_rgb(125, 130, 142))),
+                            .stroke(Stroke::new(1.0, SWATCH_BORDER)),
                     );
                     let color_response =
                         color_response.on_hover_text("Background color and copy formats");
@@ -176,6 +310,20 @@ fn toolbar_button(
     label: &str,
     shortcut: &str,
 ) -> egui::Response {
+    toolbar_button_state(ui, icons, icon, label, shortcut, false)
+}
+
+/// Like `toolbar_button`, but `active` tints the icon with the accent color to show a
+/// toggled-on state; the crop-margin link control uses this to signal that the four
+/// sides currently move together.
+fn toolbar_button_state(
+    ui: &mut egui::Ui,
+    icons: &ToolbarIcons,
+    icon: ToolbarIcon,
+    label: &str,
+    shortcut: &str,
+    active: bool,
+) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
     let response = response.on_hover_text(if shortcut.is_empty() {
         label.to_string()
@@ -192,18 +340,101 @@ fn toolbar_button(
     // Draw the rasterized SVG icon, tinted to match text colors and hover state.
     if let Some(texture) = icons.texture(icon) {
         let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(ICON_DRAW_SIZE));
+        let tint = if response.hovered() {
+            Color32::from_rgba_unmultiplied(255, 255, 255, ICON_HOVER_ALPHA)
+        } else if active {
+            Color32::from_rgba_unmultiplied(ACCENT.r(), ACCENT.g(), ACCENT.b(), ICON_HOVER_ALPHA)
+        } else {
+            Color32::from_rgba_unmultiplied(MUTED.r(), MUTED.g(), MUTED.b(), ICON_REST_ALPHA)
+        };
         ui.painter().image(
             texture.id(),
             icon_rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            if response.hovered() {
-                Color32::from_rgba_unmultiplied(255, 255, 255, ICON_HOVER_ALPHA)
-            } else {
-                Color32::from_rgba_unmultiplied(MUTED.r(), MUTED.g(), MUTED.b(), ICON_REST_ALPHA)
-            },
+            tint,
         );
     }
     response
+}
+
+/// How one crop-margin input was edited this frame, if at all.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MarginEdit {
+    /// Pointer-dragged; the value is the signed change applied to this side.
+    Drag(i32),
+    /// Typed or committed; the value is this side's new margin.
+    Type(i32),
+    /// No interaction this frame.
+    None,
+}
+
+/// Renders one labeled crop-margin `DragValue` (L/R/T/B) and reports how it was edited.
+/// `range` bounds the input. Separating a drag from a typed value lets the caller apply
+/// the linked behavior: dragging shifts all four sides, typing sets all four.
+fn crop_margin_input(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut i32,
+    range: std::ops::RangeInclusive<i32>,
+    enabled: bool,
+    tooltip: &str,
+) -> MarginEdit {
+    let old = *value;
+    ui.label(egui::RichText::new(label).size(10.5).color(MUTED));
+    let response = ui.add_enabled(enabled, egui::DragValue::new(value).range(range).speed(1));
+    // `dragged()` is only true while the pointer drags the value; a keyboard edit changes
+    // the value without dragging, so checking drag first separates the two interactions.
+    let edit = if response.dragged() {
+        MarginEdit::Drag(*value - old)
+    } else if response.changed() {
+        MarginEdit::Type(*value)
+    } else {
+        MarginEdit::None
+    };
+    response.on_hover_text(tooltip);
+    edit
+}
+
+/// Propagates a linked crop-margin edit across all four sides.
+///
+/// With the sides linked, dragging one margin shifts every side by the same delta
+/// (preserving the differences between them) and typing one sets every side to the
+/// entered value. Only one input can be edited per frame, and the widget has already
+/// written the edited side's new value; this adjusts the remaining sides so the crop
+/// stays valid — every margin >= 0 and at least one pixel of crop on each axis.
+fn apply_linked_edit(margins: &mut [i32; 4], edits: &[MarginEdit; 4], max_lr: i32, max_tb: i32) {
+    let Some(idx) = edits.iter().position(|edit| *edit != MarginEdit::None) else {
+        return;
+    };
+    let horizontal = idx < 2;
+    let max_axis = if horizontal { max_lr } else { max_tb };
+    match edits[idx] {
+        MarginEdit::Drag(delta) => {
+            // The partner on the same axis follows the dragged side, clamped so the pair
+            // never consumes the whole image.
+            let partner = if idx % 2 == 0 { idx + 1 } else { idx - 1 };
+            let edited = margins[idx].max(0);
+            let partner_value = margins[partner];
+            margins[partner] = (partner_value + delta).clamp(0, (max_axis - edited).max(0));
+            // The other axis shifts by the same delta, clamped to stay valid.
+            let (a, b) = if horizontal { (2, 3) } else { (0, 1) };
+            let other_max = if horizontal { max_tb } else { max_lr };
+            let room = (other_max - margins[a] - margins[b]) / 2;
+            let floor = -margins[a].min(margins[b]);
+            let shift = delta.clamp(floor, room.max(floor));
+            margins[a] += shift;
+            margins[b] += shift;
+        }
+        MarginEdit::Type(value) => {
+            // Setting all four equal is bounded by the smaller axis.
+            let all_equal = (max_lr / 2).min(max_tb / 2);
+            let value = value.clamp(0, all_equal);
+            for margin in margins.iter_mut() {
+                *margin = value;
+            }
+        }
+        MarginEdit::None => {}
+    }
 }
 
 /// Decodes a pre-rasterized icon PNG (generated by `build.rs`) into a tintable
@@ -241,12 +472,34 @@ mod tests {
     #[test]
     fn bundled_icons_decode_to_visible_glyphs() {
         for (name, png) in [
-            ("new", &include_bytes!(concat!(env!("OUT_DIR"), "/icons/new.png"))[..]),
-            ("paste", &include_bytes!(concat!(env!("OUT_DIR"), "/icons/paste.png"))[..]),
-            ("save", &include_bytes!(concat!(env!("OUT_DIR"), "/icons/save.png"))[..]),
-            ("settings", &include_bytes!(concat!(env!("OUT_DIR"), "/icons/settings.png"))[..]),
-            ("crop", &include_bytes!(concat!(env!("OUT_DIR"), "/icons/crop.png"))[..]),
-            ("reset", &include_bytes!(concat!(env!("OUT_DIR"), "/icons/reset.png"))[..]),
+            (
+                "new",
+                &include_bytes!(concat!(env!("OUT_DIR"), "/icons/new.png"))[..],
+            ),
+            (
+                "paste",
+                &include_bytes!(concat!(env!("OUT_DIR"), "/icons/paste.png"))[..],
+            ),
+            (
+                "save",
+                &include_bytes!(concat!(env!("OUT_DIR"), "/icons/save.png"))[..],
+            ),
+            (
+                "settings",
+                &include_bytes!(concat!(env!("OUT_DIR"), "/icons/settings.png"))[..],
+            ),
+            (
+                "crop",
+                &include_bytes!(concat!(env!("OUT_DIR"), "/icons/crop.png"))[..],
+            ),
+            (
+                "reset",
+                &include_bytes!(concat!(env!("OUT_DIR"), "/icons/reset.png"))[..],
+            ),
+            (
+                "link",
+                &include_bytes!(concat!(env!("OUT_DIR"), "/icons/link.png"))[..],
+            ),
         ] {
             let image = decode_icon(png).unwrap_or_else(|error| panic!("{name}: {error}"));
             let visible = image.pixels.iter().filter(|pixel| pixel.a() > 0).count();
