@@ -121,17 +121,24 @@ impl GhdCropApp {
                 }
                 ResolutionMode::Preset { width, height } => {
                     ui.add_space(2.0);
+                    // The current dimensions double as the highlight and the save target.
+                    let current = (*width, *height);
                     egui::ComboBox::from_id_salt("resolution-preset")
                         .width(304.0)
-                        .selected_text(format!("{width} × {height}"))
+                        .selected_text(format!("{} × {}", current.0, current.1))
+                        // Keep the dropdown open while presets are deleted or saved.
+                        .close_behavior(egui::popup::PopupCloseBehavior::CloseOnClickOutside)
                         .show_ui(ui, |ui| {
-                            for (w, h) in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)]
-                            {
-                                ui.selectable_value(
-                                    &mut (*width, *height),
-                                    (w, h),
-                                    format!("{w} × {h}"),
-                                );
+                            // Widen the dropdown without touching the font size.
+                            widen_popup(ui);
+                            if let Some((w, h)) = resolution_preset_rows(
+                                ui,
+                                &mut self.settings.resolution_presets,
+                                current,
+                                current,
+                            ) {
+                                *width = w;
+                                *height = h;
                             }
                         });
                 }
@@ -204,32 +211,38 @@ impl GhdCropApp {
         .pivot(egui::Align2::CENTER_CENTER)
         .open(&mut open)
         // Compact frame: tighter inner margin than the full-sized modals.
-        .frame(modal_frame(ctx, 12))
+        .frame(modal_frame(ctx, 10))
         .collapsible(false)
         .resizable(false)
-        .default_width(276.0)
+        .default_width(300.0)
         .show(ctx, |ui| {
             // Compact layout: short message and tight spacing keep the dialog small.
-            ui.set_width(252.0);
-            ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
+            ui.set_width(280.0);
+            ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
             ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
 
-            // Explanation of what the reset touches, in one compact block.
+            // One-line explanation of what the reset touches.
             ui.label(
-                egui::RichText::new(
-                    "Resets export format, dimensions, crop, and background color.",
-                )
-                .size(11.5)
-                .color(MUTED),
+                egui::RichText::new("Resets format, size, crop, and color.")
+                    .size(11.5)
+                    .color(MUTED),
             );
 
-            // Footer actions: cancel on the left, destructive confirmation on the right.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if danger_button(ui, "Restore defaults").clicked() {
-                    reset = true;
-                }
+            // Footer actions: both buttons centered as a single row. The two helpers use
+            // fixed min_size widths (116 and 140) that exceed their label widths, so the
+            // row width is deterministic and can be centered with a leading space.
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                // Manage horizontal spacing manually so the row can be centered exactly.
+                ui.spacing_mut().item_spacing.x = 0.0;
+                let row_width = 116.0 + 8.0 + 140.0;
+                let lead = ((ui.available_width() - row_width) * 0.5).max(0.0);
+                ui.add_space(lead);
                 if secondary_button(ui, "Keep settings").clicked() {
                     cancel = true;
+                }
+                ui.add_space(8.0);
+                if danger_button(ui, "Restore defaults").clicked() {
+                    reset = true;
                 }
             });
         });
@@ -607,7 +620,7 @@ fn secondary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         WIDGET_HOVER,
         WIDGET_ACTIVE,
         Stroke::new(1.0, EDGE),
-        Vec2::new(96.0, 26.0),
+        Vec2::new(116.0, 24.0),
     )
 }
 
@@ -635,7 +648,7 @@ fn danger_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         DANGER_HOVER,
         DANGER_ACTIVE,
         Stroke::new(1.0, DANGER_STROKE),
-        Vec2::new(124.0, 26.0),
+        Vec2::new(140.0, 24.0),
     )
 }
 

@@ -9,7 +9,7 @@ pub use theme::*;
 
 use crate::core::{
     compose_image, export_image, load_settings, output_dimensions, process_image, save_settings,
-    CropRect, OutputFormat, ResolutionMode, Settings,
+    target_dimensions, CropRect, OutputFormat, ResolutionMode, Settings, MAX_RESOLUTION_PRESETS,
 };
 use canvas::CropHandle;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -27,6 +27,103 @@ fn preview_key(settings: &Settings) -> PreviewKey {
     (settings.crop, settings.background)
 }
 
+/// Adds `size` to the preset list unless it is invalid, already present, or the
+/// list is full. Returns true when a new entry was added.
+pub(super) fn add_resolution_preset(presets: &mut Vec<(u32, u32)>, size: (u32, u32)) -> bool {
+    if size.0 == 0
+        || size.1 == 0
+        || presets.contains(&size)
+        || presets.len() >= MAX_RESOLUTION_PRESETS
+    {
+        return false;
+    }
+    presets.push(size);
+    true
+}
+
+/// Draws the editable preset rows shared by the toolbar and settings-dialog
+/// dropdowns: one selectable `W × H` row per preset with a delete button on the
+/// right, then a save button that stores `current_size` as a new preset.
+/// `selected` is the preset highlighted as active (0 × 0 highlights none) and
+/// `current_size` is what the save button would store (0 × 0 disables it).
+/// Returns the size the user picked, if any. Picking a size closes the
+/// dropdown; deletes and saves keep it open so several edits can stack up.
+pub(super) fn resolution_preset_rows(
+    ui: &mut egui::Ui,
+    presets: &mut Vec<(u32, u32)>,
+    selected: (u32, u32),
+    current_size: (u32, u32),
+) -> Option<(u32, u32)> {
+    let mut picked = None;
+    // Snapshot so removing a row mid-loop cannot invalidate the iteration.
+    let snapshot = presets.clone();
+    for (width, height) in snapshot {
+        // Per-row id scope keeps each delete button's auto id unique.
+        ui.push_id((width, height), |ui| {
+            ui.horizontal(|ui| {
+                // Delete button sits left of the size, away from the popup's
+                // scrollbar, which hugs the right edge and would overlap it.
+                if ui
+                    .small_button(egui::RichText::new("×").color(MUTED))
+                    .on_hover_text(format!("Remove {width} × {height} from the presets"))
+                    .clicked()
+                {
+                    presets.retain(|&entry| entry != (width, height));
+                }
+                if ui
+                    .selectable_label(selected == (width, height), format!("{width} × {height}"))
+                    .clicked()
+                {
+                    picked = Some((width, height));
+                    // The dropdown closes on outside clicks only, so a selection
+                    // closes itself (same pattern as egui's own color picker).
+                    ui.memory_mut(|mem| mem.close_popup());
+                }
+            });
+        });
+    }
+    // Save row: stores the current output size as a new `W × H` preset.
+    ui.separator();
+    let valid = current_size.0 > 0 && current_size.1 > 0;
+    let duplicate = presets.contains(&current_size);
+    let full = presets.len() >= MAX_RESOLUTION_PRESETS;
+    let label = if valid {
+        format!("+ {} × {}", current_size.0, current_size.1)
+    } else {
+        "+ current size".to_string()
+    };
+    let tooltip = if !valid {
+        "Load an image or choose a size first".to_string()
+    } else if duplicate {
+        "This size is already saved as a preset".to_string()
+    } else if full {
+        format!("The preset list is full ({MAX_RESOLUTION_PRESETS} entries)")
+    } else {
+        "Save the current output size as a preset".to_string()
+    };
+    if ui
+        .add_enabled(valid && !duplicate && !full, egui::Button::new(label))
+        .on_hover_text(tooltip)
+        .clicked()
+    {
+        add_resolution_preset(presets, current_size);
+    }
+    picked
+}
+
+/// The resolution dropdowns open at least this wide so they read as comfortable
+/// targets instead of hugging their content tightly. Only the popup is widened —
+/// the font and spacing stay at the app's normal size.
+const POPUP_MIN_WIDTH: f32 = 160.0;
+
+/// Makes a dropdown at least `POPUP_MIN_WIDTH` wide. The popup's Area sizes to
+/// its content's minimum size each frame, so a minimum width on the content
+/// widens the whole dropdown (separators stretch with it). Font and spacing are
+/// left untouched. Call at the top of a popup's `show_ui` closure.
+pub(super) fn widen_popup(ui: &mut egui::Ui) {
+    ui.set_min_width(POPUP_MIN_WIDTH);
+}
+
 pub struct GhdCropApp {
     source: Option<RgbaImage>,
     texture: Option<egui::TextureHandle>,
@@ -41,6 +138,9 @@ pub struct GhdCropApp {
     pan: Vec2,
     crop_mode: bool,
     crop_drag: Option<(CropHandle, CropRect, Pos2)>,
+    /// Aspect ratio (width/height) captured when a linked W/H drag begins, so the
+    /// proportional partner stays exact instead of drifting from per-frame rounding.
+    resolution_ratio: Option<f32>,
     show_settings: bool,
     show_color_picker: bool,
     show_reset_confirm: bool,
@@ -71,6 +171,7 @@ impl GhdCropApp {
             pan: Vec2::ZERO,
             crop_mode: false,
             crop_drag: None,
+            resolution_ratio: None,
             show_settings: false,
             show_color_picker: false,
             show_reset_confirm: false,
@@ -292,8 +393,14 @@ impl GhdCropApp {
             self.settings.crop = None;
             self.error = None;
         }
-        if !ctx.wants_keyboard_input() && input.key_pressed(egui::Key::V) && input.modifiers.command
-        {
+        // egui-winit intercepts Ctrl+V and forwards it only as `Event::Paste` (the raw
+        // `Key::V` event is swallowed), so listen for that event and run the same
+        // clipboard-paste path the toolbar button uses.
+        let paste_requested = input
+            .events
+            .iter()
+            .any(|event| matches!(event, egui::Event::Paste(_)));
+        if !ctx.wants_keyboard_input() && paste_requested {
             if let Err(error) = self.paste_from_clipboard(ctx) {
                 self.error = Some(error);
             }
@@ -368,8 +475,31 @@ pub fn run() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "ghd_crop",
+        "GHD Crop",
         options,
         Box::new(|creation_context| Ok(Box::new(GhdCropApp::new(creation_context)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Saving a preset appends it once and refuses invalid, duplicate, or
+    /// overflow entries.
+    #[test]
+    fn add_resolution_preset_guards() {
+        let mut presets = vec![(1920, 1080)];
+        assert!(add_resolution_preset(&mut presets, (1280, 720)));
+        assert_eq!(presets, vec![(1920, 1080), (1280, 720)]);
+        // Duplicates, zero sizes, and a full list are all rejected.
+        assert!(!add_resolution_preset(&mut presets, (1920, 1080)));
+        assert!(!add_resolution_preset(&mut presets, (0, 720)));
+        assert!(!add_resolution_preset(&mut presets, (1280, 0)));
+        let mut full: Vec<(u32, u32)> = (0..MAX_RESOLUTION_PRESETS as u32)
+            .map(|i| (i + 1, 100))
+            .collect();
+        assert!(!add_resolution_preset(&mut full, (9999, 100)));
+        assert_eq!(full.len(), MAX_RESOLUTION_PRESETS);
+    }
 }

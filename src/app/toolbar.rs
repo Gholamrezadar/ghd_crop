@@ -11,6 +11,18 @@ pub(super) enum ToolbarIcon {
     Reset,
 }
 
+impl ToolbarIcon {
+    /// Icon draw size in points. The link icons render at 80% of the standard
+    /// size so the compact chain glyph reads as a lighter accent, while the
+    /// surrounding 28×28 button stays uniform with the rest of the toolbar.
+    fn draw_size(self) -> f32 {
+        match self {
+            Self::Link => ICON_DRAW_SIZE * 0.8,
+            _ => ICON_DRAW_SIZE,
+        }
+    }
+}
+
 const ICON_DRAW_SIZE: f32 = 18.0;
 const ICON_REST_ALPHA: u8 = 170;
 const ICON_HOVER_ALPHA: u8 = 235;
@@ -284,6 +296,176 @@ impl GhdCropApp {
                     if color_response.clicked() {
                         self.show_color_picker = true;
                     }
+                    // Output resolution: mode dropdown, W/H dimension inputs, and a
+                    // proportion link. These read and write the same `settings.resolution`
+                    // the export-settings dialog edits, so both surfaces stay in sync.
+                    ui.add_space(6.0);
+                    let source_dims = (src_w, src_h);
+                    // Only modes that store explicit dimensions (Pixels/Preset) can be
+                    // edited here; Original and Scale show their resulting size read-only.
+                    let editable = matches!(
+                        self.settings.resolution,
+                        ResolutionMode::Manual { .. } | ResolutionMode::Preset { .. }
+                    );
+                    // The resolution step describes the full image, so the W/H inputs show
+                    // the pre-crop target size. Without an image, source-dependent modes
+                    // have nothing to show and report 0 × 0.
+                    let (disp_w, disp_h) = match self.settings.resolution {
+                        ResolutionMode::Original | ResolutionMode::Scale { .. }
+                            if source_dims == (0, 0) =>
+                        {
+                            (0, 0)
+                        }
+                        _ => target_dimensions(source_dims, &self.settings),
+                    };
+                    // Values carried into Manual/Scale when they are picked from the
+                    // dropdown, so switching modes preserves the current output size.
+                    let carry_dims = manual_carry_dimensions((disp_w, disp_h));
+                    let carry_factor =
+                        scale_carry_factor(self.settings.resolution, source_dims, (disp_w, disp_h));
+                    let selected_text = match self.settings.resolution {
+                        ResolutionMode::Original => "Original".to_string(),
+                        ResolutionMode::Scale { .. } => "Fraction".to_string(),
+                        ResolutionMode::Manual { .. } => "Pixels".to_string(),
+                        // Presets are plain `W × H` pairs, named or custom alike.
+                        ResolutionMode::Preset { width, height } => {
+                            format!("{width} × {height}")
+                        }
+                    };
+                    // The preset highlighted as active, if the mode is a preset size.
+                    let selected_preset = match self.settings.resolution {
+                        ResolutionMode::Preset { width, height } => (width, height),
+                        _ => (0, 0),
+                    };
+                    egui::ComboBox::from_id_salt("toolbar-resolution-mode")
+                        .selected_text(selected_text)
+                        .width(92.0)
+                        // Keep the dropdown open while presets are deleted or saved;
+                        // picking a size closes it explicitly below.
+                        .close_behavior(egui::popup::PopupCloseBehavior::CloseOnClickOutside)
+                        .show_ui(ui, |ui| {
+                            // Widen the dropdown without touching the font size.
+                            widen_popup(ui);
+                            // Mode entries: the close behavior only fires on outside
+                            // clicks, so picking one closes the dropdown explicitly.
+                            if ui
+                                .selectable_value(
+                                    &mut self.settings.resolution,
+                                    ResolutionMode::Original,
+                                    "Original",
+                                )
+                                .clicked()
+                            {
+                                ui.memory_mut(|mem| mem.close_popup());
+                            }
+                            if ui
+                                .selectable_value(
+                                    &mut self.settings.resolution,
+                                    ResolutionMode::Manual {
+                                        width: carry_dims.0,
+                                        height: carry_dims.1,
+                                    },
+                                    "Pixels",
+                                )
+                                .clicked()
+                            {
+                                ui.memory_mut(|mem| mem.close_popup());
+                            }
+                            if ui
+                                .selectable_value(
+                                    &mut self.settings.resolution,
+                                    ResolutionMode::Scale {
+                                        factor: carry_factor,
+                                    },
+                                    "Fraction",
+                                )
+                                .clicked()
+                            {
+                                ui.memory_mut(|mem| mem.close_popup());
+                            }
+                            ui.separator();
+                            // Editable preset rows: select, delete, or save the current size.
+                            if let Some((width, height)) = resolution_preset_rows(
+                                ui,
+                                &mut self.settings.resolution_presets,
+                                selected_preset,
+                                (disp_w, disp_h),
+                            ) {
+                                self.settings.resolution = ResolutionMode::Preset { width, height };
+                            }
+                        });
+                    // W × H inputs. Typing or dragging updates the active mode's stored
+                    // dimensions; with the link on, the untouched side follows the current
+                    // aspect ratio (see `linked_partner`).
+                    ui.add_space(4.0);
+                    let mut w = disp_w;
+                    let mut h = disp_h;
+                    let before = (w, h);
+                    ui.label(egui::RichText::new("W").size(10.5).color(MUTED));
+                    let w_response =
+                        ui.add_enabled(editable, egui::DragValue::new(&mut w).range(1..=16_384));
+                    ui.label(egui::RichText::new("×").size(10.5).color(MUTED));
+                    ui.label(egui::RichText::new("H").size(10.5).color(MUTED));
+                    let h_response =
+                        ui.add_enabled(editable, egui::DragValue::new(&mut h).range(1..=16_384));
+                    let w_response = w_response.on_hover_text("Output width in pixels");
+                    let h_response = h_response.on_hover_text("Output height in pixels");
+                    // Capture the aspect ratio when a drag begins so proportional updates
+                    // stay exact instead of drifting from per-frame rounding.
+                    if (w_response.drag_started() || h_response.drag_started())
+                        && before.0 > 0
+                        && before.1 > 0
+                    {
+                        self.resolution_ratio = Some(before.0 as f32 / before.1 as f32);
+                    }
+                    if w_response.drag_stopped() || h_response.drag_stopped() {
+                        self.resolution_ratio = None;
+                    }
+                    if editable && (w != before.0 || h != before.1) {
+                        let mut new_w = w;
+                        let mut new_h = h;
+                        if self.settings.resolution_link {
+                            // Prefer the drag-start ratio; fall back to the pre-edit pair
+                            // for typed edits, which happen without a drag.
+                            let ratio = self
+                                .resolution_ratio
+                                .filter(|ratio| ratio.is_finite() && *ratio > 0.0)
+                                .unwrap_or(before.0 as f32 / before.1.max(1) as f32);
+                            if w != before.0 {
+                                new_h = linked_partner(new_w, ratio, true);
+                            } else {
+                                new_w = linked_partner(new_h, ratio, false);
+                            }
+                        }
+                        match &mut self.settings.resolution {
+                            ResolutionMode::Manual { width, height }
+                            | ResolutionMode::Preset { width, height } => {
+                                *width = new_w;
+                                *height = new_h;
+                            }
+                            _ => {}
+                        }
+                    }
+                    // Link toggle: sits right of the W/H inputs; accent-tinted while the
+                    // two dimensions stay proportional.
+                    ui.add_space(4.0);
+                    let res_linked = self.settings.resolution_link;
+                    if toolbar_button_state(
+                        ui,
+                        &self.icons,
+                        ToolbarIcon::Link,
+                        if res_linked {
+                            "Unlink output dimensions — edit width and height independently"
+                        } else {
+                            "Link output dimensions — keep the aspect ratio when editing"
+                        },
+                        "",
+                        res_linked,
+                    )
+                    .clicked()
+                    {
+                        self.settings.resolution_link = !self.settings.resolution_link;
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if toolbar_button(
                             ui,
@@ -339,7 +521,7 @@ fn toolbar_button_state(
     ui.painter().rect_filled(rect, 6.0, background);
     // Draw the rasterized SVG icon, tinted to match text colors and hover state.
     if let Some(texture) = icons.texture(icon) {
-        let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(ICON_DRAW_SIZE));
+        let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(icon.draw_size()));
         let tint = if response.hovered() {
             Color32::from_rgba_unmultiplied(255, 255, 255, ICON_HOVER_ALPHA)
         } else if active {
@@ -437,6 +619,46 @@ fn apply_linked_edit(margins: &mut [i32; 4], edits: &[MarginEdit; 4], max_lr: i3
     }
 }
 
+/// Dimensions carried into Manual mode when "Pixels" is picked from the toolbar
+/// dropdown. Falls back to 720p when the current mode has no size to carry
+/// (no image loaded and the mode depends on the source).
+fn manual_carry_dimensions(current: (u32, u32)) -> (u32, u32) {
+    if current.0 > 0 && current.1 > 0 {
+        current
+    } else {
+        (1280, 720)
+    }
+}
+
+/// Factor carried into Scale mode when "Fraction" is picked from the toolbar
+/// dropdown. An existing factor is kept; otherwise the factor is derived from the
+/// current output width over the source width so the output size is preserved.
+/// Without enough information it falls back to 1×.
+fn scale_carry_factor(mode: ResolutionMode, source: (u32, u32), current: (u32, u32)) -> f32 {
+    match mode {
+        ResolutionMode::Scale { factor } => factor,
+        _ => {
+            if source.0 > 0 && current.0 > 0 {
+                (current.0 as f32 / source.0 as f32).clamp(0.01, 16.0)
+            } else {
+                1.0
+            }
+        }
+    }
+}
+
+/// The proportional partner dimension for a linked W/H edit, given the aspect
+/// ratio (width / height). A width edit yields the matching height and vice
+/// versa; the result is rounded and clamped to the valid dimension range.
+fn linked_partner(edited: u32, ratio: f32, edited_is_width: bool) -> u32 {
+    let value = if edited_is_width {
+        edited as f32 / ratio
+    } else {
+        edited as f32 * ratio
+    };
+    value.round().clamp(1.0, 16_384.0) as u32
+}
+
 /// Decodes a pre-rasterized icon PNG (generated by `build.rs`) into a tintable
 /// white RGBA image. The PNGs are straight-alpha, matching egui's expectation.
 fn decode_icon(png: &[u8]) -> Result<egui::ColorImage, String> {
@@ -505,5 +727,74 @@ mod tests {
             let visible = image.pixels.iter().filter(|pixel| pixel.a() > 0).count();
             assert!(visible > 0, "{name} icon rendered empty");
         }
+    }
+
+    /// Picking "Pixels" carries the current dimensions over, with a 720p fallback
+    /// when there is nothing to carry.
+    #[test]
+    fn manual_carry_prefers_current_dimensions() {
+        assert_eq!(manual_carry_dimensions((800, 600)), (800, 600));
+        assert_eq!(manual_carry_dimensions((0, 0)), (1280, 720));
+        assert_eq!(manual_carry_dimensions((0, 600)), (1280, 720));
+    }
+
+    /// Picking "Fraction" keeps an existing factor, derives one that preserves the
+    /// current output width, or falls back to 1×.
+    #[test]
+    fn scale_carry_preserves_output_size() {
+        // An existing factor is kept as-is.
+        assert_eq!(
+            scale_carry_factor(
+                ResolutionMode::Scale { factor: 2.5 },
+                (960, 540),
+                (2400, 1350)
+            ),
+            2.5
+        );
+        // Manual 1920 wide on a 960-wide source → 2×.
+        assert_eq!(
+            scale_carry_factor(
+                ResolutionMode::Manual {
+                    width: 1920,
+                    height: 1080
+                },
+                (960, 540),
+                (1920, 1080)
+            ),
+            2.0
+        );
+        // No source or no current width → neutral 1×.
+        assert_eq!(
+            scale_carry_factor(ResolutionMode::Original, (0, 0), (0, 0)),
+            1.0
+        );
+        // The derived factor stays inside the sanitized range.
+        assert_eq!(
+            scale_carry_factor(
+                ResolutionMode::Manual {
+                    width: 16_384,
+                    height: 100
+                },
+                (1, 1),
+                (16_384, 100)
+            ),
+            16.0
+        );
+    }
+
+    /// The linked partner dimension follows the aspect ratio in both directions
+    /// and stays inside the valid range.
+    #[test]
+    fn linked_partner_follows_aspect_ratio() {
+        let ratio = 16.0 / 9.0;
+        // 16:9 width → matching height.
+        assert_eq!(linked_partner(1920, ratio, true), 1080);
+        // Matching height → width.
+        assert_eq!(linked_partner(1080, ratio, false), 1920);
+        // Square ratio stays square.
+        assert_eq!(linked_partner(1024, 1.0, true), 1024);
+        // Results are clamped to the valid dimension range.
+        assert_eq!(linked_partner(16_384, 0.01, true), 16_384);
+        assert_eq!(linked_partner(1, 16.0, true), 1);
     }
 }

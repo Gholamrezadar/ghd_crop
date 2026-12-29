@@ -83,8 +83,9 @@ pub fn process_image(source: &RgbaImage, settings: &Settings) -> Result<RgbaImag
     Ok(image::imageops::crop_imm(&image, crop.x, crop.y, crop.width, crop.height).to_image())
 }
 
-/// Maps a size through the settings' resolution mode.
-fn target_dimensions(size: (u32, u32), settings: &Settings) -> (u32, u32) {
+/// Maps a size through the settings' resolution mode. Shared by the export
+/// path and the toolbar's W/H readout so both always agree on the target size.
+pub fn target_dimensions(size: (u32, u32), settings: &Settings) -> (u32, u32) {
     let (width, height) = size;
     match settings.resolution {
         ResolutionMode::Original => (width, height),

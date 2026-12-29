@@ -75,12 +75,33 @@ pub enum ResolutionMode {
     },
 }
 
+/// Factory preset output sizes. Seeds `Settings::resolution_presets`, the
+/// user-editable list of quick-pick sizes shown as plain `W × H` pairs.
+pub const DEFAULT_RESOLUTION_PRESETS: [(u32, u32); 5] = [
+    (1280, 720),
+    (1920, 1080),
+    (2560, 1440),
+    (3840, 2160),
+    (1024, 1024),
+];
+
+/// Upper bound on the user-editable preset list, so the dropdown stays usable.
+pub const MAX_RESOLUTION_PRESETS: usize = 24;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub format: OutputFormat,
     pub jpeg_quality: u8,
     pub resolution: ResolutionMode,
+    /// User-editable preset output sizes offered by the resolution dropdowns.
+    /// Entries are plain `W × H` pairs; the toolbar can save the current size
+    /// as a new preset and remove any entry. Persisted across sessions.
+    pub resolution_presets: Vec<(u32, u32)>,
+    /// When true, editing the toolbar's W or H input scales the other dimension
+    /// proportionally (constrained aspect ratio). The dimensions in `resolution`
+    /// remain the single source of truth.
+    pub resolution_link: bool,
     pub background: [u8; 4],
     pub crop: Option<CropRect>,
     /// When true, editing one crop-margin input moves all four sides together:
@@ -95,6 +116,8 @@ impl Default for Settings {
             format: OutputFormat::Png,
             jpeg_quality: 92,
             resolution: ResolutionMode::Original,
+            resolution_presets: DEFAULT_RESOLUTION_PRESETS.to_vec(),
+            resolution_link: false,
             background: [0, 0, 0, 255],
             crop: None,
             crop_link: false,
@@ -105,6 +128,20 @@ impl Default for Settings {
 impl Settings {
     pub fn sanitized(mut self) -> Self {
         self.jpeg_quality = self.jpeg_quality.clamp(1, 100);
+        // Preset list: clamp dimensions into the valid range, drop duplicates,
+        // and cap the length so a hand-edited file cannot bloat the dropdown.
+        let mut cleaned = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for (width, height) in self.resolution_presets.drain(..) {
+            if cleaned.len() >= MAX_RESOLUTION_PRESETS {
+                break;
+            }
+            let entry = (width.clamp(1, 16_384), height.clamp(1, 16_384));
+            if seen.insert(entry) {
+                cleaned.push(entry);
+            }
+        }
+        self.resolution_presets = cleaned;
         self.resolution = match self.resolution {
             ResolutionMode::Scale { factor } if factor.is_finite() => ResolutionMode::Scale {
                 factor: factor.clamp(0.01, 16.0),
@@ -121,5 +158,98 @@ impl Settings {
             ResolutionMode::Original => ResolutionMode::Original,
         };
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Settings files written before `resolution_link` existed must still load,
+    /// falling back to the factory default for the missing field.
+    #[test]
+    fn legacy_settings_without_resolution_link_load_with_defaults() {
+        let text = "
+            format = 'png'
+            jpeg_quality = 92
+            background = [0, 0, 0, 255]
+
+            [resolution]
+            mode = 'original'
+        ";
+        let settings: Settings = toml::from_str(text).unwrap();
+        assert!(!settings.resolution_link);
+        assert_eq!(settings.resolution, ResolutionMode::Original);
+    }
+
+    /// `resolution_link` survives a save/load round trip.
+    #[test]
+    fn resolution_link_round_trips() {
+        let settings = Settings {
+            resolution_link: true,
+            ..Settings::default()
+        };
+        let text = toml::to_string(&settings).unwrap();
+        let loaded: Settings = toml::from_str(&text).unwrap();
+        assert!(loaded.resolution_link);
+    }
+
+    /// Settings files written before `resolution_presets` existed still load,
+    /// falling back to the factory preset list.
+    #[test]
+    fn legacy_settings_get_factory_presets() {
+        let text = "
+            format = 'png'
+            jpeg_quality = 92
+            background = [0, 0, 0, 255]
+
+            [resolution]
+            mode = 'original'
+        ";
+        let settings: Settings = toml::from_str(text).unwrap();
+        assert_eq!(
+            settings.resolution_presets,
+            DEFAULT_RESOLUTION_PRESETS.to_vec()
+        );
+    }
+
+    /// A user-edited preset list survives a save/load round trip.
+    #[test]
+    fn resolution_presets_round_trip() {
+        let settings = Settings {
+            resolution_presets: vec![(800, 600), (1920, 1080)],
+            ..Settings::default()
+        };
+        let text = toml::to_string(&settings).unwrap();
+        let loaded: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(loaded.resolution_presets, vec![(800, 600), (1920, 1080)]);
+    }
+
+    /// `sanitized` clamps preset dimensions into the valid range, drops
+    /// duplicates, and caps the list length.
+    #[test]
+    fn sanitized_cleans_resolution_presets() {
+        let settings = Settings {
+            resolution_presets: vec![
+                (0, 720),
+                (20_000, 1080),
+                (1920, 1080),
+                (1920, 1080), // duplicate
+            ],
+            ..Settings::default()
+        };
+        assert_eq!(
+            settings.sanitized().resolution_presets,
+            vec![(1, 720), (16_384, 1080), (1920, 1080)]
+        );
+        // An oversized list is truncated to the cap, keeping the first entries.
+        let many: Vec<(u32, u32)> = (1..=40).map(|i| (100 + i, 100)).collect();
+        let settings = Settings {
+            resolution_presets: many,
+            ..Settings::default()
+        };
+        let cleaned = settings.sanitized();
+        assert_eq!(cleaned.resolution_presets.len(), MAX_RESOLUTION_PRESETS);
+        assert_eq!(cleaned.resolution_presets[0], (101, 100));
     }
 }

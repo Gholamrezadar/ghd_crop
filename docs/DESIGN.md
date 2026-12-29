@@ -16,7 +16,7 @@ ghd_crop is a fast, small Rust screenshot-cropping utility. Its primary job is t
 
 - The main view is an image canvas, with a thin toolbar at the top and a compact status bar at the bottom.
 - Use custom styling and carefully composed controls so the app feels web-like and intentional. Avoid the appearance of unstyled/basic egui controls. Keep visual clutter low, use clear hierarchy, and prefer recognizable icons with hover tooltips that explain labels and shortcuts.
-- Toolbar actions: New/Clear (Ctrl+N), Paste (Ctrl+V), Save (Ctrl+S), settings/format dialog, crop, crop-margin inputs with a link toggle, background-color swatch/color picker, and a far-right Reset control.
+- Toolbar actions: New/Clear (Ctrl+N), Paste (Ctrl+V), Save (Ctrl+S), settings/format dialog, crop, crop-margin inputs with a link toggle, background-color swatch/color picker, output-resolution controls (a mode dropdown for Original / Pixels / Fraction plus user-editable preset sizes, W × H dimension inputs with a proportion link), and a far-right Reset control. Presets are plain `W × H` entries: each row has a delete button, and a save button at the end of the dropdown stores the current output size as a new preset.
 - Status bar: image/output resolution, cursor image coordinates, and the color under the cursor.
 - Provide in-app toast feedback for transient confirmations such as copied color values.
 
@@ -31,8 +31,8 @@ ghd_crop is a fast, small Rust screenshot-cropping utility. Its primary job is t
 ## Save, formats, and persistence
 
 - Save opens a native file picker. Export the current non-destructive composition to the selected path.
-- A settings dialog (gear action) configures output format (PNG, JPEG with quality, WebP, ICO) and output resolution. Resolution options include a floating-point scale factor, presets, or manually specified X/Y dimensions. Make format-specific controls clear and only show relevant settings.
-- After each save, remember all user settings for the next session/save, including format and quality, resolution, crop, background color, and other export options. Persist safely and tolerate missing or invalid settings by using factory defaults.
+- A settings dialog (gear action) configures output format (PNG, JPEG with quality, WebP, ICO) and output resolution. Resolution options include a floating-point scale factor, user-editable presets (plain `W × H` entries that can be deleted or added from the current size, shared with the toolbar dropdown), or manually specified X/Y dimensions. Make format-specific controls clear and only show relevant settings. The same resolution settings are also reachable from the toolbar: a dropdown selects Original, Pixels (manual W × H), Fraction (scale factor), or a preset size, and the W × H inputs with a link toggle edit the dimensions directly — toolbar and dialog always stay in sync. The link toggle keeps the aspect ratio when editing one dimension.
+- After each save, remember all user settings for the next session/save, including format and quality, resolution and the preset list, crop, background color, and other export options. Persist safely and tolerate missing or invalid settings by using factory defaults.
 - Reset restores every setting to factory defaults. Make this action deliberate and clear; avoid accidental resets.
 
 ## Quality bar
