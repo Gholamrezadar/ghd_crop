@@ -400,7 +400,12 @@ impl GhdCropApp {
                             .corner_radius(8)
                             .inner_margin(egui::Margin::symmetric(14, 9))
                             .show(ui, |ui| {
-                                ui.label(egui::RichText::new(message).color(TEXT));
+                                // Shrink-wrap to the message's natural width, like the error
+                                // toast. A bare label would wrap inside the Area's width,
+                                // which egui persists from a previous, shorter toast.
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(message).color(TEXT));
+                                });
                             });
                     });
                 ctx.request_repaint_after(Duration::from_millis(100));
