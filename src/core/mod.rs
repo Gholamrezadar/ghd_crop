@@ -4,7 +4,10 @@ mod settings;
 pub use image_ops::{
     compose_image, export_image, output_dimensions, process_image, target_dimensions,
 };
-pub use settings::{CropRect, OutputFormat, ResolutionMode, Settings, MAX_RESOLUTION_PRESETS};
+pub use settings::{
+    CropRect, OutputFormat, ResolutionMode, Settings, DEFAULT_RESOLUTION_PRESETS,
+    MAX_RESOLUTION_PRESETS,
+};
 
 use anyhow::{Context, Result};
 use std::path::PathBuf;

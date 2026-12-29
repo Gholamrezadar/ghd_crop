@@ -9,7 +9,8 @@ pub use theme::*;
 
 use crate::core::{
     compose_image, export_image, load_settings, output_dimensions, process_image, save_settings,
-    target_dimensions, CropRect, OutputFormat, ResolutionMode, Settings, MAX_RESOLUTION_PRESETS,
+    target_dimensions, CropRect, OutputFormat, ResolutionMode, Settings,
+    DEFAULT_RESOLUTION_PRESETS, MAX_RESOLUTION_PRESETS,
 };
 use canvas::CropHandle;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -39,6 +40,19 @@ pub(super) fn add_resolution_preset(presets: &mut Vec<(u32, u32)>, size: (u32, u
     }
     presets.push(size);
     true
+}
+
+/// Returns the user's preset list with any factory presets they deleted re-added,
+/// so a factory reset never destroys custom sizes. User presets keep their order;
+/// restored factory defaults are appended at the end.
+fn restore_factory_presets(user_presets: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut presets = user_presets.to_vec();
+    for default in DEFAULT_RESOLUTION_PRESETS {
+        if !presets.contains(&default) {
+            presets.push(default);
+        }
+    }
+    presets
 }
 
 /// Draws the editable preset rows shared by the toolbar and settings-dialog
@@ -264,10 +278,34 @@ impl GhdCropApp {
         Ok(())
     }
 
+    /// Opens the native file dialog and loads the chosen image, replacing the
+    /// current one. Cropping carries over (clamped to the new size) and the
+    /// resolution resets to the new image's native size, exactly like a paste.
+    fn open_file_dialog(&mut self, ctx: &egui::Context) {
+        let path = rfd::FileDialog::new()
+            .set_title("Open image")
+            .add_filter(
+                "Images",
+                &["png", "jpg", "jpeg", "webp", "ico", "bmp", "gif", "tiff"],
+            )
+            .pick_file();
+        let Some(path) = path else { return };
+        match image::open(&path) {
+            Ok(decoded) => {
+                self.set_image(decoded.to_rgba8(), ctx);
+                self.toast("Image opened".into());
+            }
+            Err(error) => {
+                self.error = Some(format!("Could not open {}: {error}", path.display()));
+            }
+        }
+    }
+
     /// Stores source pixels and uploads a GPU texture for display.
     fn set_image(&mut self, image: RgbaImage, ctx: &egui::Context) {
+        let (width, height) = (image.width(), image.height());
         let color_image = egui::ColorImage::from_rgba_unmultiplied(
-            [image.width() as usize, image.height() as usize],
+            [width as usize, height as usize],
             image.as_raw(),
         );
         self.texture =
@@ -277,20 +315,24 @@ impl GhdCropApp {
         self.preview_key = None;
         self.preview_settings = None;
         if let Some(crop) = self.settings.crop {
-            self.settings.crop = Some(crop.clamped(image.width(), image.height()));
+            self.settings.crop = Some(crop.clamped(width, height));
         }
         self.source = Some(image);
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
         self.crop_mode = false;
         self.error = None;
-        self.prefill_unset_pixels();
+        // Resolution is deliberately not remembered across images: a new paste or
+        // open resets it to the new image's native size in Pixels mode, while the
+        // crop above carries over (clamped) from the saved settings.
+        self.settings.resolution = ResolutionMode::Manual { width, height };
     }
 
     /// Seeds the unset (0 × 0) "Pixels" sentinel with the loaded image's native
     /// size, so the default output resolution matches the source. Only the
-    /// sentinel is touched: dimensions the user set (or that were already seeded)
-    /// are preserved, and a factory reset re-seeds the still-loaded image.
+    /// sentinel is touched. Used by a factory reset, which restores the default
+    /// (unset) resolution and then re-seeds it against the still-loaded image;
+    /// loading a new image resets the resolution directly in `set_image`.
     fn prefill_unset_pixels(&mut self) {
         let Some(source) = self.source.as_ref() else {
             return;
@@ -472,8 +514,16 @@ impl GhdCropApp {
     }
 
     /// Restores factory settings and persists them; the currently loaded image remains untouched.
+    /// The user's resolution presets are kept — only factory presets the user deleted
+    /// are re-added — so a reset never destroys custom sizes.
     fn factory_reset(&mut self) {
-        self.settings = Settings::default();
+        // Keep every preset the user has, then re-add any factory preset they removed.
+        // Everything else returns to factory defaults; the merged preset list is kept.
+        let presets = restore_factory_presets(&self.settings.resolution_presets);
+        self.settings = Settings {
+            resolution_presets: presets,
+            ..Settings::default()
+        };
         self.color_hex = "#000000".into();
         self.crop_mode = false;
         self.pan = Vec2::ZERO;
@@ -494,19 +544,13 @@ impl GhdCropApp {
     /// Handles global keyboard commands while letting focused text fields keep normal editing keys.
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let input = ctx.input(|input| input.clone());
+        // Ctrl+N opens the file dialog (the "+" toolbar button does the same),
+        // replacing the old "new / clear" behavior.
         if !ctx.egui_wants_keyboard_input()
             && input.key_pressed(egui::Key::N)
             && input.modifiers.command
         {
-            self.source = None;
-            self.texture = None;
-            self.preview = None;
-            self.preview_texture = None;
-            self.preview_key = None;
-            self.preview_settings = None;
-            self.crop_mode = false;
-            self.settings.crop = None;
-            self.error = None;
+            self.open_file_dialog(ctx);
         }
         // egui-winit intercepts Ctrl+V and forwards it as `Event::Paste` (when the
         // clipboard holds text) or `Event::PasteImage` (when it holds only an image,
@@ -671,5 +715,35 @@ mod tests {
         let (dirty, due) = auto_save_due(&base, Some(&base), Some(t0), later);
         assert!(dirty.is_none());
         assert!(!due);
+    }
+
+    /// A factory reset keeps the user's presets and re-adds any factory preset
+    /// they deleted; user presets keep their order and nothing is duplicated.
+    #[test]
+    fn factory_reset_presets_keeps_user_and_restores_defaults() {
+        // A user list that dropped one factory preset and added a custom one.
+        let user = vec![(800, 600), (2560, 1440)];
+        let merged = restore_factory_presets(&user);
+        // User presets come first, in their original order...
+        assert_eq!(merged[0], (800, 600));
+        assert_eq!(merged[1], (2560, 1440));
+        // ...followed by every factory default (the deleted ones re-added).
+        for default in DEFAULT_RESOLUTION_PRESETS {
+            assert!(merged.contains(&default), "missing default {default:?}");
+        }
+        // No duplicates anywhere in the merged list.
+        let mut sorted = merged.clone();
+        sorted.sort();
+        let mut deduped = sorted.clone();
+        deduped.dedup();
+        assert_eq!(sorted.len(), deduped.len());
+        // An empty user list is simply restored to the factory defaults.
+        assert_eq!(
+            restore_factory_presets(&[]),
+            DEFAULT_RESOLUTION_PRESETS.to_vec()
+        );
+        // A list that already holds every default is left unchanged.
+        let all = DEFAULT_RESOLUTION_PRESETS.to_vec();
+        assert_eq!(restore_factory_presets(&all), all);
     }
 }

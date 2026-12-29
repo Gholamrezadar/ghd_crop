@@ -102,7 +102,7 @@ impl GhdCropApp {
     }
 
     /// Confirms before replacing saved export and crop options with factory defaults.
-    /// Confirms before replacing saved export and crop options with factory defaults.
+    /// User-built resolution presets survive the reset (see `factory_reset`).
     pub(super) fn reset_confirmation(&mut self, ctx: &egui::Context) {
         if !self.show_reset_confirm {
             return;
@@ -126,9 +126,11 @@ impl GhdCropApp {
                 // Message, centered under the title
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        egui::RichText::new("Resets format, size, crop, and color.")
-                            .size(11.5)
-                            .color(MUTED),
+                        egui::RichText::new(
+                            "Resets format, size, crop, and color. Your saved presets are kept.",
+                        )
+                        .size(11.5)
+                        .color(MUTED),
                     );
                 });
                 ui.add_space(8.0);
@@ -177,7 +179,7 @@ impl GhdCropApp {
                 ui,
                 "file-shortcuts",
                 &[
-                    ("Ctrl+N", "New / clear"),
+                    ("Ctrl+N", "Open image"),
                     ("Ctrl+V", "Paste image"),
                     ("Ctrl+S", "Save image"),
                 ],

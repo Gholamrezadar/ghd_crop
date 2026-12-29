@@ -113,17 +113,12 @@ impl GhdCropApp {
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    if toolbar_button(ui, &self.icons, ToolbarIcon::New, "New / clear", "Ctrl+N")
+                    // The "+" button opens a file dialog (same as Ctrl+N), replacing
+                    // the old "new / clear" behavior.
+                    if toolbar_button(ui, &self.icons, ToolbarIcon::New, "Open image", "Ctrl+N")
                         .clicked()
                     {
-                        self.source = None;
-                        self.texture = None;
-                        self.preview = None;
-                        self.preview_texture = None;
-                        self.preview_key = None;
-                        self.preview_settings = None;
-                        self.crop_mode = false;
-                        self.error = None;
+                        self.open_file_dialog(&ctx);
                     }
                     if toolbar_button(
                         ui,
@@ -158,16 +153,22 @@ impl GhdCropApp {
                         self.show_settings = true;
                     }
                     ui.add_space(4.0);
-                    let crop_clicked = toolbar_button(
+                    // A notification dot appears on the crop icon when the crop trims
+                    // pixels (its margins are not all zero).
+                    let crop_modified = crop_is_modified(&self.settings, self.source.as_ref());
+                    let crop_response = toolbar_button(
                         ui,
                         &self.icons,
                         ToolbarIcon::Crop,
                         "Crop · double-click to finish",
                         "",
-                    )
-                    .clicked();
+                    );
+                    let crop_clicked = crop_response.clicked();
                     if crop_clicked && self.source.is_some() {
                         self.set_crop_mode(!self.crop_mode, &ctx);
+                    }
+                    if crop_modified {
+                        notification_dot(ui, crop_response.rect);
                     }
                     // Crop margin controls: pixels trimmed from each source edge. The four
                     // inputs read and write the same `settings.crop` the canvas handles use,
@@ -344,7 +345,11 @@ impl GhdCropApp {
                         ResolutionMode::Preset { width, height } => (width, height),
                         _ => (0, 0),
                     };
-                    egui::ComboBox::from_id_salt("toolbar-resolution-mode")
+                    // A notification dot appears when the resolution differs from the
+                    // source image's native size.
+                    let resolution_modified =
+                        resolution_is_modified(&self.settings, self.source.as_ref());
+                    let combo = egui::ComboBox::from_id_salt("toolbar-resolution-mode")
                         .selected_text(selected_text)
                         .width(92.0)
                         // Keep the dropdown open while presets are deleted or saved;
@@ -401,6 +406,9 @@ impl GhdCropApp {
                                 self.settings.resolution = ResolutionMode::Preset { width, height };
                             }
                         });
+                    if resolution_modified {
+                        notification_dot(ui, combo.response.rect);
+                    }
                     // W × H inputs. Typing or dragging updates the active mode's stored
                     // dimensions; with the link on, the untouched side follows the current
                     // aspect ratio (see `linked_partner`).
@@ -599,6 +607,52 @@ fn toolbar_button_labeled(
     ui.painter()
         .galley_with_override_text_color(text_pos, galley, tint);
     response
+}
+
+/// True when the current crop trims pixels from the source (its margins are not
+/// all zero). This is what the crop icon's notification dot signals.
+fn crop_is_modified(settings: &Settings, source: Option<&RgbaImage>) -> bool {
+    let Some(img) = source else {
+        return false;
+    };
+    let (src_w, src_h) = (img.width(), img.height());
+    if src_w == 0 || src_h == 0 {
+        return false;
+    }
+    let crop = settings.crop.unwrap_or(CropRect {
+        x: 0,
+        y: 0,
+        width: src_w,
+        height: src_h,
+    });
+    let right = src_w.saturating_sub(crop.x + crop.width);
+    let bottom = src_h.saturating_sub(crop.y + crop.height);
+    crop.x > 0 || crop.y > 0 || right > 0 || bottom > 0
+}
+
+/// True when the resolution produces a size different from the source image's
+/// native size. This is what the resolution control's notification dot signals.
+fn resolution_is_modified(settings: &Settings, source: Option<&RgbaImage>) -> bool {
+    let Some(img) = source else {
+        return false;
+    };
+    let source_dims = (img.width(), img.height());
+    if source_dims == (0, 0) {
+        return false;
+    }
+    target_dimensions(source_dims, settings) != source_dims
+}
+
+/// Draws a small blue notification dot at the top-right corner of `anchor`,
+/// signalling that a control's setting differs from its default. A thin
+/// panel-colored ring keeps the dot legible over whatever it sits on.
+fn notification_dot(ui: &egui::Ui, anchor: egui::Rect) {
+    const RADIUS: f32 = 3.5;
+    // Nudge just inside the corner so the badge reads as attached to the control.
+    let center = egui::Pos2::new(anchor.right() - RADIUS - 1.5, anchor.top() + RADIUS + 1.5);
+    ui.painter().circle_filled(center, RADIUS, ACCENT);
+    ui.painter()
+        .circle_stroke(center, RADIUS, egui::Stroke::new(1.0, PANEL_BG));
 }
 
 /// How one crop-margin input was edited this frame, if at all.
@@ -858,5 +912,89 @@ mod tests {
         // Results are clamped to the valid dimension range.
         assert_eq!(linked_partner(16_384, 0.01, true), 16_384);
         assert_eq!(linked_partner(1, 16.0, true), 1);
+    }
+
+    /// The crop dot appears only when the crop trims pixels (margins not all 0).
+    #[test]
+    fn crop_dot_tracks_non_default_crop() {
+        let img = RgbaImage::new(100, 100);
+        let source = Some(&img);
+        // No image: never modified.
+        assert!(!crop_is_modified(&Settings::default(), None));
+        // No crop (full image): default, no dot.
+        assert!(!crop_is_modified(&Settings::default(), source));
+        // Crop equal to the full image: default, no dot.
+        let full = Settings {
+            crop: Some(CropRect {
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+            }),
+            ..Settings::default()
+        };
+        assert!(!crop_is_modified(&full, source));
+        // Crop trimming the right edge: dot.
+        let trimmed = Settings {
+            crop: Some(CropRect {
+                x: 0,
+                y: 0,
+                width: 90,
+                height: 100,
+            }),
+            ..Settings::default()
+        };
+        assert!(crop_is_modified(&trimmed, source));
+        // Crop offset from the left edge: dot.
+        let offset = Settings {
+            crop: Some(CropRect {
+                x: 5,
+                y: 0,
+                width: 90,
+                height: 100,
+            }),
+            ..Settings::default()
+        };
+        assert!(crop_is_modified(&offset, source));
+    }
+
+    /// The resolution dot appears only when the resolution differs from the source's
+    /// native size.
+    #[test]
+    fn resolution_dot_tracks_non_native_size() {
+        let img = RgbaImage::new(100, 100);
+        let source = Some(&img);
+        // No image: never modified.
+        assert!(!resolution_is_modified(&Settings::default(), None));
+        // Pixels at the native size: no dot.
+        let native = Settings {
+            resolution: ResolutionMode::Manual {
+                width: 100,
+                height: 100,
+            },
+            ..Settings::default()
+        };
+        assert!(!resolution_is_modified(&native, source));
+        // Pixels at a different size: dot.
+        let resized = Settings {
+            resolution: ResolutionMode::Manual {
+                width: 200,
+                height: 100,
+            },
+            ..Settings::default()
+        };
+        assert!(resolution_is_modified(&resized, source));
+        // Original mode maps to the native size: no dot.
+        let original = Settings {
+            resolution: ResolutionMode::Original,
+            ..Settings::default()
+        };
+        assert!(!resolution_is_modified(&original, source));
+        // A 2× fraction doubles the native size: dot.
+        let scaled = Settings {
+            resolution: ResolutionMode::Scale { factor: 2.0 },
+            ..Settings::default()
+        };
+        assert!(resolution_is_modified(&scaled, source));
     }
 }
