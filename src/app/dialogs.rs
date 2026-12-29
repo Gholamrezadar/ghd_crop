@@ -239,6 +239,73 @@ impl GhdCropApp {
         }
     }
 
+    /// Shows a compact reference of every keyboard shortcut, grouped by area.
+    pub(super) fn help_window(&mut self, ctx: &egui::Context) {
+        if !self.show_help {
+            return;
+        }
+        let mut open = true;
+        let mut done = false;
+        egui::Window::new(
+            egui::RichText::new("Keyboard shortcuts")
+                .size(MODAL_TEXT_SIZE)
+                .strong(),
+        )
+        .default_pos(modal_default_pos(ctx))
+        .pivot(egui::Align2::CENTER_CENTER)
+        .open(&mut open)
+        .frame(modal_frame(ctx))
+        .collapsible(false)
+        .resizable(false)
+        .default_width(340.0)
+        .show(ctx, |ui| {
+            prepare_modal(ui, 304.0);
+
+            // File actions: mirror the toolbar buttons' hover shortcuts.
+            section_label(ui, "File");
+            shortcut_grid(
+                ui,
+                "file-shortcuts",
+                &[
+                    ("Ctrl+N", "New / clear"),
+                    ("Ctrl+V", "Paste image"),
+                    ("Ctrl+S", "Save image"),
+                ],
+            );
+            ui.add_space(4.0);
+
+            // Canvas navigation: zoom, pan, and view toggles.
+            section_label(ui, "Canvas");
+            shortcut_grid(
+                ui,
+                "canvas-shortcuts",
+                &[
+                    ("0", "Fit to view"),
+                    ("Wheel", "Zoom"),
+                    ("Shift + scroll", "Pan horizontally"),
+                    ("Alt + scroll", "Pan vertically"),
+                    ("Drag", "Pan"),
+                    ("Space", "Fullscreen view"),
+                    ("Esc", "Exit fullscreen"),
+                ],
+            );
+            ui.add_space(4.0);
+
+            // Help: how to reopen this reference.
+            section_label(ui, "Help");
+            shortcut_grid(ui, "help-shortcuts", &[("? or F1", "Toggle this help")]);
+
+            // Footer: single dismiss action, matching the other modals.
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primary_button(ui, "Done").clicked() {
+                    done = true;
+                }
+            });
+        });
+        self.show_help = open && !done && !ctx.input(|input| input.key_pressed(egui::Key::Escape));
+    }
+
     /// Edits padding color and copies supported CSS and hex representations.
     pub(super) fn color_window(&mut self, ctx: &egui::Context) {
         if !self.show_color_picker {
@@ -468,6 +535,29 @@ fn section_label(ui: &mut egui::Ui, text: &str) {
             .strong()
             .color(MUTED),
     );
+}
+
+/// Renders a compact two-column key/description table for the shortcuts reference.
+/// Keys are emphasized in the accent color; descriptions stay in body text.
+fn shortcut_grid(ui: &mut egui::Ui, id: &str, shortcuts: &[(&str, &str)]) {
+    egui::Grid::new(id)
+        .spacing(Vec2::new(16.0, 6.0))
+        .show(ui, |ui| {
+            for (key, description) in shortcuts {
+                ui.label(
+                    egui::RichText::new(*key)
+                        .strong()
+                        .size(11.5)
+                        .color(ACCENT),
+                );
+                ui.label(
+                    egui::RichText::new(*description)
+                        .size(11.5)
+                        .color(TEXT),
+                );
+                ui.end_row();
+            }
+        });
 }
 
 /// Styled button helper so modal actions share hover/active feedback and corner radius.

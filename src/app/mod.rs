@@ -48,6 +48,7 @@ pub struct GhdCropApp {
     show_settings: bool,
     show_color_picker: bool,
     show_reset_confirm: bool,
+    show_help: bool,
     color_hex: String,
     toast: Option<(String, Instant)>,
     hover_pixel: Option<(u32, u32)>,
@@ -77,6 +78,7 @@ impl GhdCropApp {
             show_settings: false,
             show_color_picker: false,
             show_reset_confirm: false,
+            show_help: false,
             color_hex: String::new(),
             toast: None,
             hover_pixel: None,
@@ -331,6 +333,12 @@ impl GhdCropApp {
             self.pan = Vec2::ZERO;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
+        // `?` (Shift+/) or F1 toggles the keyboard-shortcuts reference.
+        if !ctx.wants_keyboard_input()
+            && (input.key_pressed(egui::Key::Questionmark) || input.key_pressed(egui::Key::F1))
+        {
+            self.show_help = !self.show_help;
+        }
     }
 }
 
@@ -350,6 +358,7 @@ impl eframe::App for GhdCropApp {
         self.settings_window(ctx);
         self.color_window(ctx);
         self.reset_confirmation(ctx);
+        self.help_window(ctx);
         self.message_overlay(ctx);
     }
 }
