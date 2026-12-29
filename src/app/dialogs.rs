@@ -59,7 +59,9 @@ impl GhdCropApp {
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("Quality").color(MUTED));
-                    ui.spacing_mut().slider_width = 304.0 - 54.0;
+                    ui.spacing_mut().interact_size.x = 48.0;
+                    ui.spacing_mut().slider_width =
+                        ui.available_width() - 48.0 - ui.spacing().item_spacing.x;
                     ui.add(
                         egui::Slider::new(&mut self.settings.jpeg_quality, 1..=100).suffix("%"),
                     );
@@ -100,57 +102,47 @@ impl GhdCropApp {
     }
 
     /// Confirms before replacing saved export and crop options with factory defaults.
+    /// Confirms before replacing saved export and crop options with factory defaults.
     pub(super) fn reset_confirmation(&mut self, ctx: &egui::Context) {
         if !self.show_reset_confirm {
             return;
         }
-        let mut open = true;
-        let mut reset = false;
-        let mut cancel = false;
-        egui::Window::new(
-            egui::RichText::new("Restore defaults?")
-                .size(MODAL_TEXT_SIZE)
-                .strong(),
-        )
-        .default_pos(modal_default_pos(ctx))
-        .pivot(egui::Align2::CENTER_CENTER)
-        .open(&mut open)
-        // Compact frame: tighter inner margin than the full-sized modals.
-        .frame(modal_frame(ctx, 10))
-        .collapsible(false)
-        .resizable(false)
-        .default_width(300.0)
-        .show(ctx, |ui| {
-            // Compact layout: short message and tight spacing keep the dialog small.
-            ui.set_width(280.0);
-            ui.spacing_mut().item_spacing = Vec2::new(8.0, 4.0);
-            ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
+        let (mut open, mut reset, mut cancel) = (true, false, false);
+        let title = egui::RichText::new("Restore defaults?")
+            .size(MODAL_TEXT_SIZE)
+            .strong();
 
-            // One-line explanation of what the reset touches.
-            ui.label(
-                egui::RichText::new("Resets format, size, crop, and color.")
-                    .size(11.5)
-                    .color(MUTED),
-            );
+        egui::Window::new(title)
+            .default_pos(modal_default_pos(ctx))
+            .pivot(egui::Align2::CENTER_CENTER)
+            .open(&mut open)
+            .frame(modal_frame(ctx, 10))
+            .collapsible(false)
+            .default_width(280.0)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.set_width(280.0);
 
-            // Footer actions: both buttons centered as a single row. The two helpers use
-            // fixed min_size widths (116 and 140) that exceed their label widths, so the
-            // row width is deterministic and can be centered with a leading space.
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                // Manage horizontal spacing manually so the row can be centered exactly.
-                ui.spacing_mut().item_spacing.x = 0.0;
-                let row_width = 116.0 + 8.0 + 140.0;
-                let lead = ((ui.available_width() - row_width) * 0.5).max(0.0);
-                ui.add_space(lead);
-                if secondary_button(ui, "Keep settings").clicked() {
-                    cancel = true;
-                }
+                // Message, centered under the title
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new("Resets format, size, crop, and color.")
+                            .size(11.5)
+                            .color(MUTED),
+                    );
+                });
                 ui.add_space(8.0);
-                if danger_button(ui, "Restore defaults").clicked() {
-                    reset = true;
-                }
+
+                // Centered button row (116 and 140 are the fixed button widths)
+                ui.horizontal(|ui| {
+                    let row_width = 116.0 + ui.spacing().item_spacing.x + 140.0;
+                    ui.add_space(((ui.available_width() - row_width) / 2.0).max(0.0));
+                    cancel = secondary_button(ui, "Keep settings").clicked();
+                    reset = danger_button(ui, "Restore defaults").clicked();
+                });
             });
-        });
+
+        // Close on any choice, including the title bar X
         self.show_reset_confirm = open && !reset && !cancel;
         if reset {
             self.factory_reset();
